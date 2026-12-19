@@ -2,11 +2,246 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Libro Diario</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f131a" />
+  <title>Libro Diario · DEBE y HABER</title>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <h1>Libro Diario (DEBE y HABER)</h1>
-  <p>Estructura inicial lista.</p>
+  <header class="app-header">
+    <div class="header-title">
+      <h1>Libro Diario</h1>
+      <span id="header-user" class="header-subtitle">Cargando...</span>
+    </div>
+    <button id="btn-sync-pill" class="sync-pill" data-status="idle" type="button" title="Tocar para sincronizar ahora">
+      <span class="sync-dot"></span>
+      <span id="sync-pill-text">Listo</span>
+    </button>
+  </header>
+
+  <main class="app-main">
+    <!-- VISTA 1: SALDOS -->
+    <section id="view-saldos" class="view active">
+      <div class="card balance-hero">
+        <div class="balance-label">Balance neto</div>
+        <div id="hero-neto" class="balance-amount mono-num zero">$ 0</div>
+        <div class="balance-split">
+          <div class="split-box haber">
+            <small>Te deben (HABER)</small>
+            <strong id="hero-haber" class="mono-num text-haber">$ 0</strong>
+          </div>
+          <div class="split-box debe">
+            <small>Debés (DEBE)</small>
+            <strong id="hero-debe" class="mono-num text-debe">$ 0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2>Cuentas por persona</h2>
+        <span id="saldos-count" class="text-muted" style="font-size: 0.8rem;"></span>
+      </div>
+
+      <div id="person-list" class="person-list"></div>
+    </section>
+
+    <!-- VISTA 2: DEBE / HABER -->
+    <section id="view-diario" class="view">
+      <div class="ledger-controls">
+        <select id="filter-person" aria-label="Filtrar por persona">
+          <option value="mine">Todos mis movimientos</option>
+          <option value="all">Todo el grupo</option>
+        </select>
+        <label class="checkbox-pill">
+          <input id="chk-anulados" type="checkbox" />
+          Ver anulados
+        </label>
+      </div>
+
+      <div class="ledger-table-wrap">
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Fecha / Detalle</th>
+              <th class="col-num col-debe">DEBE</th>
+              <th class="col-num col-haber">HABER</th>
+            </tr>
+          </thead>
+          <tbody id="ledger-tbody"></tbody>
+          <tfoot id="ledger-tfoot">
+            <tr>
+              <td>Totales</td>
+              <td id="foot-debe" class="col-num mono-num text-debe">$ 0</td>
+              <td id="foot-haber" class="col-num mono-num text-haber">$ 0</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div class="ledger-summary-bar">
+          <span id="ledger-summary-label">Saldo neto</span>
+          <span id="ledger-summary-val" class="mono-num">$ 0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- VISTA 3: AJUSTES Y SYNC -->
+    <section id="view-ajustes" class="view">
+      <div class="card">
+        <h2 style="margin: 0 0 12px; font-size: 1rem;">Tu perfil y servidor Linux</h2>
+        <form id="form-settings">
+          <div class="field">
+            <label for="cfg-name">Tu nombre en el grupo</label>
+            <input id="cfg-name" type="text" maxlength="60" placeholder="Ej: Máximo" required />
+            <div class="field-hint">Define qué movimientos aparecen en tu DEBE y en tu HABER.</div>
+          </div>
+
+          <div class="field">
+            <label for="cfg-server">URL del servidor Linux (Tailscale)</label>
+            <input id="cfg-server" type="url" inputmode="url" placeholder="Ej: http://100.x.y.z:8000 o https://tu-pc.ts.net" />
+            <div class="field-hint">Dejalo vacío si querés usar la app solo en este celular por ahora.</div>
+          </div>
+
+          <div class="field">
+            <label for="cfg-token">Clave de grupo (opcional)</label>
+            <input id="cfg-token" type="password" placeholder="Solo si configuraste LIBRO_SYNC_TOKEN" />
+          </div>
+
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary">Guardar ajustes</button>
+            <button id="btn-test-server" type="button" class="btn btn-secondary">Probar conexión</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Sincronización (sin polling)</h2>
+        <div id="sync-info-box" class="status-box"></div>
+        <div class="btn-row">
+          <button id="btn-sync-manual" type="button" class="btn btn-primary">Sincronizar ahora</button>
+          <button id="btn-resync-full" type="button" class="btn btn-secondary">Re-descargar todo</button>
+        </div>
+        <div class="field-hint" style="margin-top: 8px;">
+          La app nunca consulta en segundo plano: solo sincroniza al abrir, al cargar un asiento o cuando tocás el botón.
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Respaldo local (JSON)</h2>
+        <div class="btn-row">
+          <button id="btn-export" type="button" class="btn btn-secondary">Exportar JSON</button>
+          <button id="btn-import" type="button" class="btn btn-secondary">Importar JSON</button>
+        </div>
+        <input id="input-import-file" type="file" accept="application/json" class="hidden" />
+      </div>
+    </section>
+  </main>
+
+  <button id="btn-fab" class="fab" type="button" aria-label="Nuevo movimiento">+</button>
+
+  <nav class="bottom-nav" aria-label="Navegación principal">
+    <button class="nav-item active" data-view="saldos" type="button">
+      <span class="nav-icon">⚖</span>
+      <span>Saldos</span>
+    </button>
+    <button class="nav-item" data-view="diario" type="button">
+      <span class="nav-icon">📒</span>
+      <span>DEBE / HABER</span>
+    </button>
+    <button class="nav-item" data-view="ajustes" type="button">
+      <span class="nav-icon">⚙</span>
+      <span>Ajustes</span>
+    </button>
+  </nav>
+
+  <!-- MODAL: NUEVO ASIENTO -->
+  <div id="modal-new" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-new-title">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="modal-new-title">Nuevo movimiento</h3>
+        <button id="btn-close-new" class="modal-close" type="button" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-asiento">
+        <div class="segmented" id="dir-toggle">
+          <button type="button" class="seg-btn active" data-dir="haber">
+            HABER (Me deben)
+            <small>Yo presté / pagué</small>
+          </button>
+          <button type="button" class="seg-btn" data-dir="debe">
+            DEBE (Yo debo)
+            <small>Me prestaron / devolvió</small>
+          </button>
+        </div>
+
+        <div class="field">
+          <label for="inp-persona" id="lbl-persona">¿A quién le prestaste?</label>
+          <input id="inp-persona" type="text" list="datalist-personas" maxlength="60" placeholder="Nombre del amigo" autocomplete="off" required />
+          <datalist id="datalist-personas"></datalist>
+          <div id="quick-people-chips" class="chips"></div>
+        </div>
+
+        <div class="field">
+          <label for="inp-monto">Monto ($)</label>
+          <input id="inp-monto" type="text" inputmode="decimal" placeholder="Ej: 2500" required />
+        </div>
+
+        <div class="segmented" id="tipo-toggle">
+          <button type="button" class="seg-btn active" data-tipo="prestamo">Préstamo / Gasto</button>
+          <button type="button" class="seg-btn" data-tipo="pago">Pago / Devolución</button>
+        </div>
+
+        <div class="field">
+          <label for="inp-concepto">Concepto (opcional)</label>
+          <input id="inp-concepto" type="text" maxlength="200" placeholder="Ej: Asado, nafta, devolución..." />
+        </div>
+
+        <div class="field">
+          <label for="inp-fecha">Fecha</label>
+          <input id="inp-fecha" type="date" required />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: DETALLE DE ASIENTO -->
+  <div id="modal-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-detail-title">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="modal-detail-title">Detalle del asiento</h3>
+        <button id="btn-close-detail" class="modal-close" type="button" aria-label="Cerrar">×</button>
+      </div>
+      <dl id="detail-list" class="detail-list"></dl>
+      <button id="btn-anular-asiento" type="button" class="btn btn-danger btn-block">Anular este asiento</button>
+    </div>
+  </div>
+
+  <!-- MODAL: ONBOARDING INICIAL -->
+  <div id="modal-onboarding" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3>Bienvenido a Libro Diario</h3>
+      </div>
+      <p class="text-muted" style="margin-top: 0; font-size: 0.9rem;">
+        Guardá préstamos y pagos en formato <strong>DEBE y HABER</strong> directo en tu celular, sin internet.
+      </p>
+      <form id="form-onboarding">
+        <div class="field">
+          <label for="ob-name">¿Cómo te llamás?</label>
+          <input id="ob-name" type="text" maxlength="60" placeholder="Ej: Máximo" required />
+        </div>
+        <div class="field">
+          <label for="ob-server">URL del servidor Linux (opcional)</label>
+          <input id="ob-server" type="url" inputmode="url" placeholder="Ej: http://100.x.y.z:8000" />
+          <div class="field-hint">Podés completarlo más tarde desde Ajustes.</div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Empezar</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

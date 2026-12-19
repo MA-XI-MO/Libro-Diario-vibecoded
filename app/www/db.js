@@ -1,0 +1,248 @@
+// Almacenamiento local offline-first usando IndexedDB (cero dependencias)
+
+const DB_NAME = 'libro_diario_db';
+const DB_VERSION = 1;
+const STORE_ASIENTOS = 'asientos';
+const STORE_CONFIG = 'config';
+
+let dbPromise = null;
+
+function openDB() {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+
+    req.onupgradeneeded = (event) => {
+      const db = event.target.result;
+      if (!db.objectStoreNames.contains(STORE_ASIENTOS)) {
+        const store = db.createObjectStore(STORE_ASIENTOS, { keyPath: 'id' });
+        store.createIndex('fecha', 'fecha', { unique: false });
+        store.createIndex('dirty', 'dirty', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_CONFIG)) {
+        db.createObjectStore(STORE_CONFIG, { keyPath: 'key' });
+      }
+    };
+
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+  return dbPromise;
+}
+
+function runTx(storeName, mode, work) {
+  return openDB().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, mode);
+        const store = tx.objectStore(storeName);
+        let result;
+        try {
+          result = work(store, tx);
+        } catch (err) {
+          reject(err);
+          return;
+        }
+        tx.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('Transacción abortada'));
+      })
+  );
+}
+
+export function generateUUID() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export async function getConfig(key, fallback = null) {
+  const row = await runTx(STORE_CONFIG, 'readonly', (store) => store.get(key));
+  return row ? row.value : fallback;
+}
+
+export async function setConfig(key, value) {
+  await runTx(STORE_CONFIG, 'readwrite', (store) => store.put({ key, value }));
+}
+
+export async function getAllConfig() {
+  const rows = await runTx(STORE_CONFIG, 'readonly', (store) => store.getAll());
+  const out = {};
+  for (const r of rows || []) {
+    out[r.key] = r.value;
+  }
+  if (!out.device_id) {
+    out.device_id = generateUUID();
+    await setConfig('device_id', out.device_id);
+  }
+  if (typeof out.last_server_seq !== 'number') {
+    out.last_server_seq = 0;
+  }
+  return out;
+}
+
+export async function getAllAsientos() {
+  const rows = await runTx(STORE_ASIENTOS, 'readonly', (store) => store.getAll());
+  return (rows || []).sort((a, b) => {
+    if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+    return (a.creado_at || '') < (b.creado_at || '') ? 1 : -1;
+  });
+}
+
+export async function getDirtyAsientos() {
+  const all = await getAllAsientos();
+  return all.filter((a) => a.dirty === 1 || a.dirty === true);
+}
+
+export async function saveLocalAsiento(asiento) {
+  const record = {
+    ...asiento,
+    anulado: Boolean(asiento.anulado),
+    dirty: 1,
+  };
+  await runTx(STORE_ASIENTOS, 'readwrite', (store) => store.put(record));
+  return record;
+}
+
+export async function anularLocalAsiento(id, anuladoPor) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ASIENTOS, 'readwrite');
+    const store = tx.objectStore(STORE_ASIENTOS);
+    const getReq = store.get(id);
+
+    getReq.onsuccess = () => {
+      const current = getReq.result;
+      if (!current) {
+        resolve(null);
+        return;
+      }
+      if (current.anulado) {
+        resolve(current);
+        return;
+      }
+      const updated = {
+        ...current,
+        anulado: true,
+        anulado_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+        anulado_por: anuladoPor || current.creado_por,
+        dirty: 1,
+      };
+      store.put(updated);
+      tx.oncomplete = () => resolve(updated);
+    };
+
+    getReq.onerror = () => reject(getReq.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/**
+ * Aplica los resultados de una sincronización en una sola transacción IndexedDB.
+ * Respeta la regla monotónica: si un asiento ya fue anulado localmente, no vuelve a activo.
+ */
+export async function applySyncResult({ aceptados = [], cambios = [], server_seq, server_time }) {
+  const db = await openDB();
+
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_ASIENTOS, STORE_CONFIG], 'readwrite');
+    const store = tx.objectStore(STORE_ASIENTOS);
+    const cfgStore = tx.objectStore(STORE_CONFIG);
+    const aceptadosSet = new Set(aceptados);
+    const cambiosById = new Map(cambios.map((c) => [c.id, c]));
+
+    const allReq = store.getAll();
+    allReq.onsuccess = () => {
+      const existingById = new Map((allReq.result || []).map((r) => [r.id, r]));
+
+      // 1. Marcar como sincronizados los aceptados que no estén pendientes por una anulación más nueva
+      for (const id of aceptadosSet) {
+        const local = existingById.get(id);
+        if (local && !cambiosById.has(id)) {
+          store.put({ ...local, dirty: 0 });
+        }
+      }
+
+      // 2. Fusionar cambios del servidor
+      for (const remote of cambios) {
+        const local = existingById.get(remote.id);
+        const localAnulado = Boolean(local && local.anulado);
+        const remoteAnulado = Boolean(remote.anulado);
+
+        if (localAnulado && !remoteAnulado) {
+          // Conserva anulación local pendiente de subir
+          store.put({
+            ...remote,
+            anulado: true,
+            anulado_at: local.anulado_at,
+            anulado_por: local.anulado_por,
+            dirty: 1,
+          });
+        } else {
+          store.put({
+            ...remote,
+            anulado: remoteAnulado,
+            dirty: 0,
+          });
+        }
+      }
+
+      if (typeof server_seq === 'number') {
+        cfgStore.put({ key: 'last_server_seq', value: server_seq });
+      }
+      cfgStore.put({
+        key: 'last_sync_at',
+        value: server_time || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      });
+    };
+
+    allReq.onerror = () => reject(allReq.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function importAsientosBulk(list) {
+  const db = await openDB();
+  let imported = 0;
+
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ASIENTOS, 'readwrite');
+    const store = tx.objectStore(STORE_ASIENTOS);
+
+    const allReq = store.getAll();
+    allReq.onsuccess = () => {
+      const existing = new Map((allReq.result || []).map((r) => [r.id, r]));
+      for (const item of list) {
+        if (!item || !item.id || !item.acreedor || !item.deudor || !item.monto_centavos) continue;
+        const prev = existing.get(item.id);
+        if (!prev) {
+          store.put({ ...item, anulado: Boolean(item.anulado), dirty: 1 });
+          imported += 1;
+        } else if (!prev.anulado && item.anulado) {
+          store.put({
+            ...prev,
+            anulado: true,
+            anulado_at: item.anulado_at || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            anulado_por: item.anulado_por || item.creado_por,
+            dirty: 1,
+          });
+          imported += 1;
+        }
+      }
+    };
+
+    allReq.onerror = () => reject(allReq.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  return imported;
+}
