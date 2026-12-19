@@ -1,0 +1,22 @@
+# Python
+backend/.venv/
+backend/__pycache__/
+backend/*.db
+backend/*.db-journal
+*.pyc
+
+# Node / Capacitor
+app/node_modules/
+app/dist/
+app/android/.gradle/
+app/android/build/
+app/android/app/build/
+app/android/local.properties
+*.apk
+*.aab
+
+# Sistema / IDE
+.DS_Store
+.vscode/
+.idea/
+*.log
