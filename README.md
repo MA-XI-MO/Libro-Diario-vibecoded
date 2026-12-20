@@ -76,7 +76,18 @@ sudo tailscale up
 sudo tailscale serve --bg http://127.0.0.1:8000
 ```
 
-`tailscale serve` publica una URL fija con HTTPS (del estilo `https://<tu-pc>.<tu-tailnet>.ts.net`), sin necesidad de abrir puertos en `firewalld` ni en el router.
+`tailscale serve` publica una URL fija con HTTPS (del estilo `https://<tu-pc>.<tu-tailnet>.ts.net`).
+
+### Regla recomendada en `firewalld` (acceso por IP fija de Tailscale)
+
+Algunos navegadores o versiones de Android (con *DNS seguro* / *DNS privado*) ignoran el MagicDNS de Tailscale y tiran `DNS_PROBE_POSSIBLE` al abrir dominios `.ts.net`. Para evitar problemas de DNS sin exponer puertos en redes Wi-Fi públicas, permití el puerto `8000` **únicamente desde el rango privado de Tailscale (`100.64.0.0/10`)**:
+
+```bash
+sudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family="ipv4" source address="100.64.0.0/10" port protocol="tcp" port="8000" accept'
+sudo firewall-cmd --reload
+```
+
+Consultá la IP fija de tu PC con `tailscale ip -4` (ej. `100.x.y.z`) y usá `http://<IP-tailscale>:8000` (el tráfico igual viaja cifrado de punta a punta por WireGuard dentro de Tailscale).
 
 *(Alternativa sin instalar Tailscale en los celulares: usar `sudo tailscale funnel --bg http://127.0.0.1:8000` junto con `LIBRO_SYNC_TOKEN` configurado).*
 
@@ -97,15 +108,16 @@ Cada celular necesita **dos apps** trabajando juntas: **Tailscale** (el túnel p
 Elegí cualquiera de estas dos formas:
 - **Opción A (más rápida — descarga directa):** con Tailscale encendido en el celular, abrí Chrome y entrá a:
   ```text
-  https://<tu-pc>.<tu-tailnet>.ts.net/descargar-apk
+  http://<IP-tailscale>:8000/descargar-apk
   ```
+  *(o `https://<tu-pc>.<tu-tailnet>.ts.net/descargar-apk` si tu celular resuelve MagicDNS).*
 - **Opción B (enviar archivo):** pasá **únicamente** el archivo `dist/Libro-Diario.apk` como **Documento** por WhatsApp o Telegram *(Gmail bloquea adjuntos `.apk`)*.
 
 Al tocar el `.apk` en Android, otorgá permiso para **"Instalar apps desconocidas"** desde esa app. Para actualizar a una nueva versión, instalá el nuevo `.apk` encima del anterior sin desinstalar (conserva tus movimientos locales).
 
 ### Paso 3: Configurar la app Libro Diario
 1. Abrí **Libro Diario** y escribí **tu nombre** (procuren usar el mismo nombre entre amigos para que agrupe bien las cuentas).
-2. En **URL del servidor Linux**, pegá tu URL HTTPS fija (ej. `https://<tu-pc>.<tu-tailnet>.ts.net`).
+2. En **URL del servidor Linux**, pegá `http://<IP-tailscale>:8000` (recomendado en Android para evitar errores de DNS) o tu URL HTTPS `https://<tu-pc>.<tu-tailnet>.ts.net`, y tocá **Guardar ajustes**.
 3. En **Ajustes**, tocá **Probar conexión** para confirmar que responde el servidor. Si falla, el cuadro de estado en Ajustes muestra el motivo exacto del error (Tailscale desconectado, timeout, clave inválida, etc.).
 
 ## Pruebas
