@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import (
@@ -72,6 +73,24 @@ def get_asientos(include_anulados: bool = True) -> list[dict]:
 @app.get("/api/resumen", response_model=list[ParSaldoOut], dependencies=[Depends(verify_sync_token)])
 def get_resumen() -> list[dict]:
     return compute_resumen_pares()
+
+
+# Descarga directa del APK compilado para facilitar instalación/actualización en Android
+APK_PATH = Path(__file__).resolve().parent.parent / "dist" / "Libro-Diario.apk"
+
+
+@app.api_route("/descargar-apk", methods=["GET", "HEAD"])
+def download_apk() -> FileResponse:
+    if not APK_PATH.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="APK no compilado todavía. Ejecutá ./scripts/build-apk.sh.",
+        )
+    return FileResponse(
+        path=str(APK_PATH),
+        media_type="application/vnd.android.package-archive",
+        filename="Libro-Diario.apk",
+    )
 
 
 # Opcional: sirve también el frontend web local en la PC (http://localhost:8000)

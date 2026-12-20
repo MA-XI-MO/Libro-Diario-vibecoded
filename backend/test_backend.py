@@ -219,6 +219,27 @@ class BackendSyncTests(unittest.TestCase):
         })
         self.assertEqual(code, 422)
 
+    def test_download_apk_endpoint(self) -> None:
+        apk_exists = (Path(__file__).resolve().parent.parent / "dist" / "Libro-Diario.apk").is_file()
+        for method in ("HEAD", "GET"):
+            req = urllib.request.Request(f"{self.base_url}/descargar-apk", method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertTrue(apk_exists)
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(
+                        resp.headers.get("content-type"),
+                        "application/vnd.android.package-archive",
+                    )
+                    if method == "GET":
+                        # Leer primeros 4 bytes (firma ZIP/APK: PK\x03\x04)
+                        self.assertEqual(resp.read(4), b"PK\x03\x04")
+            except urllib.error.HTTPError as err:
+                code = err.code
+                err.close()
+                self.assertFalse(apk_exists)
+                self.assertEqual(code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

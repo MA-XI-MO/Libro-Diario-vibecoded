@@ -21,6 +21,7 @@ import {
 import {
   attachEventSyncListeners,
   cleanServerUrl,
+  getSyncState,
   onSyncState,
   refreshPendingCount,
   syncNow,
@@ -289,18 +290,26 @@ function renderLedger(myName) {
   }
 }
 
-function renderSettings() {
-  els.cfgName.value = state.config.my_name || '';
-  els.cfgServer.value = state.config.server_url || '';
-  els.cfgToken.value = state.config.sync_token || '';
-
+function renderSyncInfoBox() {
   const dirtyCount = state.asientos.filter((a) => a.dirty).length;
   const totalCount = state.asientos.length;
+  const syncSt = getSyncState();
+  const errorLine = syncSt.lastError
+    ? `<div class="text-debe" style="margin-top: 6px;"><strong>Último error:</strong> ${escapeHtml(syncSt.lastError)}</div>`
+    : '';
   els.syncInfoBox.innerHTML = `
     <div><strong>Asientos locales:</strong> ${totalCount} (${dirtyCount} pendiente(s) de subir)</div>
     <div><strong>Última sincronización:</strong> ${escapeHtml(formatDateTime(state.config.last_sync_at))}</div>
     <div><strong>Secuencia servidor:</strong> #${state.config.last_server_seq || 0}</div>
+    ${errorLine}
   `;
+}
+
+function renderSettings() {
+  els.cfgName.value = state.config.my_name || '';
+  els.cfgServer.value = state.config.server_url || '';
+  els.cfgToken.value = state.config.sync_token || '';
+  renderSyncInfoBox();
 }
 
 // Modal: Nuevo asiento
@@ -562,8 +571,9 @@ els.formSettings.addEventListener('submit', async (e) => {
 
 els.btnTestServer.addEventListener('click', async () => {
   const url = cleanServerUrl(els.cfgServer.value);
+  const token = els.cfgToken.value.trim();
   showToast('Probando conexión...');
-  const res = await testServerConnection(url);
+  const res = await testServerConnection(url, token);
   showToast(res.message);
 });
 
@@ -577,8 +587,8 @@ async function triggerManualSync() {
     switchView('ajustes');
   } else if (res && res.authError) {
     showToast('Clave de grupo inválida.');
-  } else if (res && res.unreachable) {
-    showToast('PC Linux apagada o sin conexión. Queda guardado local.');
+  } else if (res && (res.unreachable || res.offline || res.errorDetail)) {
+    showToast(res.errorDetail || 'No se pudo conectar. Queda guardado local.');
   }
 }
 
@@ -646,6 +656,7 @@ els.formOnboarding.addEventListener('submit', async (e) => {
 onSyncState((st) => {
   els.syncPill.dataset.status = st.status;
   els.syncPillText.textContent = st.message;
+  renderSyncInfoBox();
 });
 
 // Inicio
