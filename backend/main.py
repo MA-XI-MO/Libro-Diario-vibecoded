@@ -54,7 +54,7 @@ app.add_middleware(
 )
 
 
-@app.get("/api/health", response_model=HealthResponse)
+@app.get("/api/health", response_model=HealthResponse, dependencies=[Depends(verify_sync_token)])
 def health() -> dict:
     return get_health_stats()
 

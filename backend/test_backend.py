@@ -185,6 +185,19 @@ class BackendSyncTests(unittest.TestCase):
 
     def test_sync_token_protection(self) -> None:
         os.environ["LIBRO_SYNC_TOKEN"] = "mi-clave-123"
+        code_health_fail, _ = self._req("GET", "/api/health")
+        self.assertEqual(code_health_fail, 401)
+
+        code_health_ok, _ = self._req(
+            "GET",
+            "/api/health",
+            headers={"X-Sync-Token": "mi-clave-123"},
+        )
+        self.assertEqual(code_health_ok, 200)
+
+        code_resumen_fail, _ = self._req("GET", "/api/resumen")
+        self.assertEqual(code_resumen_fail, 401)
+
         code_fail, _ = self._req("POST", "/api/sync", {
             "device_id": "celu-1",
             "last_server_seq": 0,

@@ -4,7 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f131a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Libro Diario · DEBE y HABER</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -95,14 +100,14 @@
           </div>
 
           <div class="field">
-            <label for="cfg-server">URL del servidor Linux (Tailscale)</label>
-            <input id="cfg-server" type="url" inputmode="url" placeholder="Ej: http://100.x.y.z:8000 o https://tu-pc.ts.net" />
+            <label for="cfg-server">URL del servidor Linux (Tailscale Funnel)</label>
+            <input id="cfg-server" type="url" inputmode="url" placeholder="Ej: https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" />
             <div class="field-hint">Dejalo vacío si querés usar la app solo en este celular por ahora.</div>
           </div>
 
           <div class="field">
-            <label for="cfg-token">Clave de grupo (opcional)</label>
-            <input id="cfg-token" type="password" placeholder="Solo si configuraste LIBRO_SYNC_TOKEN" />
+            <label for="cfg-token">Clave de grupo</label>
+            <input id="cfg-token" type="password" placeholder="La clave compartida del servidor" />
           </div>
 
           <div class="btn-row">
@@ -231,9 +236,13 @@
           <input id="ob-name" type="text" maxlength="60" placeholder="Ej: Máximo" required />
         </div>
         <div class="field">
-          <label for="ob-server">URL del servidor Linux (opcional)</label>
-          <input id="ob-server" type="url" inputmode="url" placeholder="Ej: http://100.x.y.z:8000" />
-          <div class="field-hint">Podés completarlo más tarde desde Ajustes.</div>
+          <label for="ob-server">URL del servidor Linux</label>
+          <input id="ob-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" />
+          <div class="field-hint">Ya viene pre-cargada para sincronizar cuando la PC esté prendida.</div>
+        </div>
+        <div class="field">
+          <label for="ob-token">Clave de grupo</label>
+          <input id="ob-token" type="password" placeholder="Pedile la clave al dueño del servidor" />
         </div>
         <button type="submit" class="btn btn-primary btn-block">Empezar</button>
       </form>

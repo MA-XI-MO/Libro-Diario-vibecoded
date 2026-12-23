@@ -28,6 +28,8 @@ import {
   testServerConnection,
 } from './sync.js';
 
+const DEFAULT_SERVER_URL = 'https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net';
+
 const state = {
   config: {},
   asientos: [],
@@ -89,6 +91,7 @@ const els = {
   formOnboarding: $('form-onboarding'),
   obName: $('ob-name'),
   obServer: $('ob-server'),
+  obToken: $('ob-token'),
   toast: $('toast'),
 };
 
@@ -640,9 +643,11 @@ els.formOnboarding.addEventListener('submit', async (e) => {
   const myName = normalizeName(els.obName.value);
   if (!myName) return;
   const url = cleanServerUrl(els.obServer.value);
+  const token = els.obToken ? els.obToken.value.trim() : '';
 
   await setConfig('my_name', myName);
   if (url) await setConfig('server_url', url);
+  if (token) await setConfig('sync_token', token);
   els.modalOnboarding.classList.remove('open');
   await reloadData();
 
@@ -661,15 +666,20 @@ onSyncState((st) => {
 
 // Inicio
 async function init() {
+  const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  if (!isNative && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      // Service worker opcional si corre en contexto no seguro
+    });
+  }
+
   await reloadData();
   attachEventSyncListeners(reloadData);
 
   if (!state.config.my_name) {
-    // Si se abre directo desde el navegador de la PC en el servidor FastAPI, sugerir la URL actual
-    const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-    if (!isNative && window.location.protocol.startsWith('http')) {
-      els.obServer.value = window.location.origin;
-    }
+    // Si se abre local en la PC (localhost:8000), usar el origen local; en GitHub Pages sugerir Tailscale Funnel
+    const isLocalHost = !isNative && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+    els.obServer.value = isLocalHost ? window.location.origin : DEFAULT_SERVER_URL;
     els.modalOnboarding.classList.add('open');
     els.obName.focus();
     return;
