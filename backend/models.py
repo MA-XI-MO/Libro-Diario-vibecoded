@@ -42,21 +42,41 @@ class AsientoOut(AsientoIn):
     server_seq: int
 
 
+class RejectedAsiento(BaseModel):
+    id: str
+    reason: str
+
+
+class FriendRequestOut(BaseModel):
+    request_id: int
+    username: str
+    created_at: str
+
+
+class FriendStateOut(BaseModel):
+    friends: list[str]
+    incoming_requests: list[FriendRequestOut]
+    outgoing_requests: list[FriendRequestOut]
+    available_users: list[str]
+
+
 class SyncRequest(BaseModel):
     device_id: str = Field(..., min_length=4, max_length=64)
     last_server_seq: int = Field(default=0, ge=0)
     asientos: list[AsientoIn] = Field(default_factory=list, max_length=500)
 
 
-class SyncResponse(BaseModel):
+class SyncResponse(FriendStateOut):
     server_seq: int
     aceptados: list[str]
+    rechazados: list[RejectedAsiento] = Field(default_factory=list)
     cambios: list[AsientoOut]
     server_time: str
 
 
 class HealthResponse(BaseModel):
     status: str
+    username: str | None = None
     asientos_total: int
     asientos_activos: int
     server_seq: int
@@ -67,3 +87,44 @@ class ParSaldoOut(BaseModel):
     deudor: str
     acreedor: str
     monto_centavos: int
+
+
+# --- Auth y Admin ---
+
+
+class UserCredentialsIn(BaseModel):
+    username: str = Field(..., min_length=2, max_length=40)
+    password: str = Field(..., min_length=4, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def clean_username(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("El nombre de usuario debe tener al menos 2 caracteres.")
+        return cleaned
+
+
+class PasswordUpdateIn(BaseModel):
+    password: str = Field(..., min_length=4, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    created_at: str
+    friends_count: int = 0
+
+
+class LoginResponse(FriendStateOut):
+    token: str
+    user: UserOut
+
+
+class FriendRequestIn(BaseModel):
+    username: str = Field(..., min_length=2, max_length=40)
+
+
+class FriendRespondIn(BaseModel):
+    request_id: int = Field(..., gt=0)
+    action: Literal["accept", "reject"]

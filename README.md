@@ -7,13 +7,15 @@ Aplicación web instalable (**PWA offline-first**) alojada gratis en **GitHub Pa
 - **Página web instalable offline-first (`app/www/` → GitHub Pages):**
   - Siempre disponible en `https://ma-xi-mo.github.io/Libro-Diario-vibecoded/` (incluso cuando tu PC Linux está apagada).
   - Usa **Service Worker** (`sw.js`) + `manifest.json` para fijarse en la pantalla de inicio del celular (Android o iPhone) y abrir **100% sin internet**.
-  - Guarda todos los movimientos en **IndexedDB** del navegador del celular.
-- **Sincronización sin polling:** La web **no** hace peticiones periódicas en segundo plano. Solo intenta sincronizar (timeout corto de ~4,5 s) al abrirla, al volver a la pestaña, al cargar/anular un movimiento o al tocar **Sincronizar**.
-- **Modelo contable inmutable:** Cada préstamo o pago se registra como un asiento con UUID propio y anulación monotónica. Sincronizar consiste en intercambiar deltas por `server_seq` sin conflictos de saldo; las tablas de **DEBE / HABER** y los saldos netos se calculan automáticamente.
-- **Servidor en PC Linux (`backend/`):** API liviana en Python (FastAPI) con base de datos SQLite local (modo WAL) que corre automáticamente mediante `systemd` cuando la PC está prendida.
-- **Acceso remoto sin VPN en los celulares (`Tailscale Funnel` + `LIBRO_SYNC_TOKEN`):**
-  - `tailscale funnel` publica una URL HTTPS fija directo a tu PC Linux accesible desde cualquier navegador normal (Wi-Fi o 4G/5G).
-  - Todos los endpoints `/api/*` (incluyendo `/api/health`) exigen el header `X-Sync-Token` configurado en `~/.config/libro-diario.env`.
+  - Guarda la sesión, los amigos y todos los movimientos en **IndexedDB** del navegador.
+- **Panel de Administración local (`http://localhost:8000/admin`):**
+  - Accesible **exclusivamente desde la PC Linux** (bloquea peticiones remotas o reenviadas por Tailscale Funnel).
+  - Permite crear usuarios con contraseña, cambiar contraseñas y eliminar cuentas.
+- **Login y sistema de Amigos:**
+  - Cada persona entra con el usuario y contraseña que creó el admin (adiós al problema de nombres distintos como `Maxi` vs `Maximo`).
+  - Desde la pestaña **Amigos** se envían y aceptan solicitudes de amistad; al cargar un movimiento, solo se puede elegir entre tus amigos confirmados.
+  - Cada usuario sincroniza únicamente sus propios asientos.
+- **Sincronización sin polling:** La web **no** hace peticiones periódicas en segundo plano. Solo intenta sincronizar al abrirla, al volver a la pestaña, al cargar/anular un movimiento o al tocar **Sincronizar**.
 
 ## Estructura del proyecto
 
@@ -22,34 +24,22 @@ Libro-Diario-vibecoded/
 ├── .github/workflows/
 │   └── pages.yml             # Despliegue automático de app/www a GitHub Pages
 ├── backend/
-│   ├── database.py           # SQLite (WAL), sync idempotente por server_seq y cálculo de saldos
+│   ├── database.py           # SQLite (WAL): usuarios, sesiones, amistades y sync delta
 │   ├── models.py             # Esquemas Pydantic de validación
-│   ├── main.py               # API FastAPI protegida por LIBRO_SYNC_TOKEN
-│   ├── test_backend.py       # Pruebas automatizadas de sincronización y seguridad
+│   ├── main.py               # API FastAPI + endpoints de admin local, auth, amigos y sync
+│   ├── admin.html            # Panel de administración (solo localhost)
+│   ├── test_backend.py       # Pruebas automatizadas end-to-end
 │   └── requirements.txt
 ├── app/
-│   └── www/                  # PWA offline-first (HTML/CSS/JS, IndexedDB, sw.js, manifest.json)
+│   └── www/                  # PWA offline-first (login, saldos, DEBE/HABER, amigos, sw.js)
 ├── deploy/
 │   └── libro-diario.service  # Servicio systemd de usuario para autoarranque en Linux
-├── scripts/
-│   └── build-apk.sh          # (Opcional) Compilación del APK con Capacitor
 └── README.md
 ```
 
-## Configuración en la PC Linux (una sola vez)
+## Configuración en la PC Linux
 
-### 1. Clave de grupo y servicio automático (`systemd`)
-Creá `~/.config/libro-diario.env` con tu clave secreta compartida:
-
-```bash
-cat <<'EOF' > ~/.config/libro-diario.env
-LIBRO_SYNC_TOKEN=tu-clave-secreta
-EOF
-chmod 600 ~/.config/libro-diario.env
-```
-
-Habilitá el servicio de usuario para que el backend arranque solo al prender tu sesión:
-
+### 1. Servicio automático (`systemd`)
 ```bash
 mkdir -p ~/.config/systemd/user
 cp deploy/libro-diario.service ~/.config/systemd/user/
@@ -57,35 +47,28 @@ systemctl --user daemon-reload
 systemctl --user enable --now libro-diario.service
 ```
 
-### 2. Exponer la API con `Tailscale Funnel` (sin instalar Tailscale en los celulares)
-
+### 2. Exponer la API con `Tailscale Funnel`
 ```bash
 sudo systemctl enable --now tailscaled
 sudo tailscale up
 sudo tailscale funnel --bg http://127.0.0.1:8000
 ```
 
-*(La primera vez que corrés `tailscale funnel`, Tailscale te da un link para habilitar Funnel en tu cuenta con un clic).*
-
-### 3. Activar GitHub Pages en el repositorio (una sola vez)
-En GitHub → **Settings → Pages → Build and deployment → Source**: elegir **GitHub Actions**. Con cada `git push` a `main`, la PWA se actualiza sola en:
+### 3. Crear los usuarios desde el Panel de Admin
+Con el servidor prendido, abrí en el navegador de tu PC Linux:
 
 ```text
-https://ma-xi-mo.github.io/Libro-Diario-vibecoded/
+http://localhost:8000/admin
 ```
+
+Ahí creás tu usuario (ej. `Maximo`) y el de tus amigos (ej. `Facu`) con sus contraseñas.
 
 ## Uso en los celulares (Android o iPhone)
 
-1. Abrí en Chrome / Safari:
-   ```text
-   https://ma-xi-mo.github.io/Libro-Diario-vibecoded/
-   ```
-2. *(Recomendado)* Tocá el menú del navegador → **"Agregar a pantalla de inicio" / "Instalar app"** para tenerla como app con ícono propio y acceso offline.
-3. En la pantalla inicial:
-   - Escribí **tu nombre** (procuren escribir los nombres igual entre amigos).
-   - Dejá la **URL del servidor Linux** pre-cargada (`https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net`).
-   - Pegá la **Clave de grupo** (`LIBRO_SYNC_TOKEN`).
-4. Listo: ya podés cargar préstamos y pagos aunque la PC Linux esté apagada. Cuando la PC se prenda, tocás el indicador superior o **Sincronizar** y se actualizan ambos celulares.
+1. Abrí `https://ma-xi-mo.github.io/Libro-Diario-vibecoded/` y tocá **"Agregar a pantalla de inicio"**.
+2. Iniciá sesión con el usuario y contraseña creados en el panel de admin.
+3. En la pestaña **Amigos**, enviá o aceptá la solicitud de amistad con tu amigo.
+4. Cargá préstamos y pagos desde el botón **`+`** eligiendo entre tus amigos confirmados (funciona incluso con la PC Linux apagada y sincroniza cuando vuelva a estar prendida).
 
 ## Pruebas
 
@@ -96,8 +79,8 @@ backend/.venv/bin/python -m unittest discover -s backend -p "test_*.py" -v
 
 ## Estado actual
 
-- [x] Arquitectura definida y entorno preparado (Python venv, SQLite, Node.js)
-- [x] Backend FastAPI + SQLite con sync delta y protección completa por `LIBRO_SYNC_TOKEN`
-- [x] Frontend PWA offline-first (DEBE/HABER + IndexedDB + Service Worker + sync por eventos)
+- [x] Backend FastAPI + SQLite con usuarios, sesiones Bearer, amistades y sync aislado por usuario
+- [x] Panel de administración local (`/admin`, bloqueado para tráfico remoto)
+- [x] Frontend PWA offline-first con login, pestaña Amigos y selector fijo de amigos
 - [x] Despliegue automático a GitHub Pages (`.github/workflows/pages.yml`)
 - [x] Servicio `systemd` en Linux + publicación HTTPS con `Tailscale Funnel`

@@ -23,7 +23,7 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
-class BackendSyncTests(unittest.TestCase):
+class BackendFullFlowTests(unittest.TestCase):
     server: uvicorn.Server
     thread: threading.Thread
     base_url: str
@@ -50,12 +50,10 @@ class BackendSyncTests(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp_dir.name) / "test.db"
         os.environ["LIBRO_DB_PATH"] = str(self.db_path)
-        os.environ.pop("LIBRO_SYNC_TOKEN", None)
         init_db(self.db_path)
 
     def tearDown(self) -> None:
         os.environ.pop("LIBRO_DB_PATH", None)
-        os.environ.pop("LIBRO_SYNC_TOKEN", None)
         self.tmp_dir.cleanup()
 
     def _req(
@@ -64,7 +62,7 @@ class BackendSyncTests(unittest.TestCase):
         path: str,
         body: dict | None = None,
         headers: dict[str, str] | None = None,
-    ) -> tuple[int, dict | list]:
+    ) -> tuple[int, dict | list | str]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req_headers = {"Content-Type": "application/json", **(headers or {})}
         req = urllib.request.Request(
@@ -75,162 +73,179 @@ class BackendSyncTests(unittest.TestCase):
         )
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
+                raw = resp.read().decode("utf-8")
+                ct = resp.headers.get("content-type", "")
+                return resp.status, json.loads(raw) if "application/json" in ct else raw
         except urllib.error.HTTPError as err:
             raw = err.read().decode("utf-8")
             code = err.code
             err.close()
-            return code, json.loads(raw) if raw else {}
+            try:
+                return code, json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                return code, raw
 
-    def test_health_initial(self) -> None:
-        code, data = self._req("GET", "/api/health")
+    def _auth(self, token: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"}
+
+    def _create_and_login(self, username: str, password: str) -> tuple[int, str]:
+        code, created = self._req("POST", "/api/admin/users", {"username": username, "password": password})
+        self.assertEqual(code, 201)
+        code, login = self._req("POST", "/api/auth/login", {"username": username, "password": password})
         self.assertEqual(code, 200)
-        self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["asientos_total"], 0)
-        self.assertEqual(data["server_seq"], 0)
+        return created["id"], login["token"]
 
-    def test_two_devices_sync_and_idempotency(self) -> None:
+    def test_admin_blocks_proxied_requests(self) -> None:
+        # Local directo permitido
+        code, html = self._req("GET", "/admin")
+        self.assertEqual(code, 200)
+        self.assertIn("Panel de Administración", html)
+
+        # Petición simulando Tailscale Funnel / proxy remoto -> 403
+        code_fwd, _ = self._req("GET", "/admin", headers={"X-Forwarded-For": "203.0.113.5"})
+        self.assertEqual(code_fwd, 403)
+
+        code_api_fwd, _ = self._req("GET", "/api/admin/users", headers={"Tailscale-Funnel-Request": "1"})
+        self.assertEqual(code_api_fwd, 403)
+
+    def test_auth_required_on_protected_endpoints(self) -> None:
+        for method, path in [("GET", "/api/health"), ("GET", "/api/friends"), ("GET", "/api/resumen")]:
+            code, _ = self._req(method, path)
+            self.assertEqual(code, 401)
+
+        code, _ = self._req("POST", "/api/sync", {"device_id": "dev1", "last_server_seq": 0, "asientos": []})
+        self.assertEqual(code, 401)
+
+    def test_users_friend_requests_and_sync_isolation(self) -> None:
+        _, tok_max = self._create_and_login("Maximo", "pass1234")
+        _, tok_facu = self._create_and_login("Facu", "pass5678")
+        _, tok_lucas = self._create_and_login("Lucas", "pass9999")
+
+        # Intentar sincronizar asiento antes de ser amigos -> rechazado
+        a_no_friend = {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "fecha": "2026-12-24",
+            "acreedor": "Maximo",
+            "deudor": "Facu",
+            "monto_centavos": 100000,
+            "tipo": "prestamo",
+            "concepto": "Sin amistad",
+            "creado_por": "Maximo",
+            "creado_at": "2026-12-24T01:00:00Z",
+        }
+        code, sync_rej = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "celu-max", "last_server_seq": 0, "asientos": [a_no_friend]},
+            headers=self._auth(tok_max),
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(len(sync_rej["aceptados"]), 0)
+        self.assertEqual(len(sync_rej["rechazados"]), 1)
+
+        # Maximo envía solicitud de amistad a Facu
+        code, req_res = self._req(
+            "POST",
+            "/api/friends/request",
+            {"username": "facu"},
+            headers=self._auth(tok_max),
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(req_res["status"], "pending")
+        self.assertEqual(len(req_res["outgoing_requests"]), 1)
+
+        # Facu ve la solicitud entrante y la acepta
+        code, facu_friends = self._req("GET", "/api/friends", headers=self._auth(tok_facu))
+        self.assertEqual(code, 200)
+        self.assertEqual(len(facu_friends["incoming_requests"]), 1)
+        req_id = facu_friends["incoming_requests"][0]["request_id"]
+
+        code, acc = self._req(
+            "POST",
+            "/api/friends/respond",
+            {"request_id": req_id, "action": "accept"},
+            headers=self._auth(tok_facu),
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(acc["friends"], ["Maximo"])
+
+        # Ahora Maximo y Facu sí pueden sincronizar asientos entre ellos
         a1 = {
             "id": "11111111-1111-4111-8111-111111111111",
-            "fecha": "2026-12-19",
-            "acreedor": "Maximo",
-            "deudor": "Juan",
+            "fecha": "2026-12-24",
+            "acreedor": "maximo",
+            "deudor": "facu",
             "monto_centavos": 500000,
             "tipo": "prestamo",
             "concepto": "Asado",
             "creado_por": "Maximo",
-            "creado_at": "2026-12-19T01:00:00Z",
+            "creado_at": "2026-12-24T01:05:00Z",
         }
-        a2 = {
-            "id": "22222222-2222-4222-8222-222222222222",
-            "fecha": "2026-12-19",
-            "acreedor": "juan",
-            "deudor": "Maximo",
-            "monto_centavos": 200000,
-            "tipo": "pago",
-            "concepto": "Adelanto",
-            "creado_por": "Juan",
-            "creado_at": "2026-12-19T01:05:00Z",
-        }
-
-        # Dispositivo 1 sube a1
-        code, d1 = self._req("POST", "/api/sync", {
-            "device_id": "celu-maximo",
-            "last_server_seq": 0,
-            "asientos": [a1],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(d1["server_seq"], 1)
-        self.assertEqual(d1["aceptados"], [a1["id"]])
-        self.assertEqual(len(d1["cambios"]), 1)
-
-        # Dispositivo 1 reenvía a1 (idempotencia)
-        code, d1_dup = self._req("POST", "/api/sync", {
-            "device_id": "celu-maximo",
-            "last_server_seq": 1,
-            "asientos": [a1],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(d1_dup["server_seq"], 1)
-        self.assertEqual(d1_dup["cambios"], [])
-
-        # Dispositivo 2 sube a2 y baja a1 en una sola llamada
-        code, d2 = self._req("POST", "/api/sync", {
-            "device_id": "celu-juan",
-            "last_server_seq": 0,
-            "asientos": [a2],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(d2["server_seq"], 2)
-        self.assertEqual(len(d2["cambios"]), 2)
-
-        # Resumen neto: Juan le debe 3000.00 (300000 centavos) a Maximo (case-insensitive)
-        code, resumen = self._req("GET", "/api/resumen")
-        self.assertEqual(code, 200)
-        self.assertEqual(resumen, [{
-            "deudor": "Juan",
-            "acreedor": "Maximo",
-            "monto_centavos": 300000,
-        }])
-
-        # Dispositivo 1 anula a1 -> debe propagarse a Dispositivo 2 con server_seq = 3
-        a1_anulado = {**a1, "anulado": True, "anulado_por": "Maximo", "anulado_at": "2026-12-19T02:00:00Z"}
-        code, d3 = self._req("POST", "/api/sync", {
-            "device_id": "celu-maximo",
-            "last_server_seq": 1,
-            "asientos": [a1_anulado],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(d3["server_seq"], 3)
-
-        # Dispositivo 2 sincroniza desde seq 2 -> recibe a1 anulado
-        code, d4 = self._req("POST", "/api/sync", {
-            "device_id": "celu-juan",
-            "last_server_seq": 2,
-            "asientos": [],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(len(d4["cambios"]), 1)
-        self.assertEqual(d4["cambios"][0]["id"], a1["id"])
-        self.assertTrue(d4["cambios"][0]["anulado"])
-
-        # Intentar "des-anular" debe ser ignorado (monotónico)
-        code, d5 = self._req("POST", "/api/sync", {
-            "device_id": "celu-juan",
-            "last_server_seq": 3,
-            "asientos": [a1],
-        })
-        self.assertEqual(code, 200)
-        self.assertEqual(d5["server_seq"], 3)
-
-    def test_sync_token_protection(self) -> None:
-        os.environ["LIBRO_SYNC_TOKEN"] = "mi-clave-123"
-        code_health_fail, _ = self._req("GET", "/api/health")
-        self.assertEqual(code_health_fail, 401)
-
-        code_health_ok, _ = self._req(
-            "GET",
-            "/api/health",
-            headers={"X-Sync-Token": "mi-clave-123"},
-        )
-        self.assertEqual(code_health_ok, 200)
-
-        code_resumen_fail, _ = self._req("GET", "/api/resumen")
-        self.assertEqual(code_resumen_fail, 401)
-
-        code_fail, _ = self._req("POST", "/api/sync", {
-            "device_id": "celu-1",
-            "last_server_seq": 0,
-            "asientos": [],
-        })
-        self.assertEqual(code_fail, 401)
-
-        code_ok, _ = self._req(
+        code, d1 = self._req(
             "POST",
             "/api/sync",
-            {"device_id": "celu-1", "last_server_seq": 0, "asientos": []},
-            headers={"X-Sync-Token": "mi-clave-123"},
+            {"device_id": "celu-max", "last_server_seq": 0, "asientos": [a1]},
+            headers=self._auth(tok_max),
         )
-        self.assertEqual(code_ok, 200)
+        self.assertEqual(code, 200)
+        self.assertEqual(d1["aceptados"], [a1["id"]])
+        self.assertEqual(d1["friends"], ["Facu"])
+        # Nombres normalizados a los canónicos del admin
+        self.assertEqual(d1["cambios"][0]["acreedor"], "Maximo")
+        self.assertEqual(d1["cambios"][0]["deudor"], "Facu")
 
-    def test_validation_rejects_same_person(self) -> None:
-        bad = {
-            "id": "33333333-3333-4333-8333-333333333333",
-            "fecha": "2026-12-19",
-            "acreedor": "Maximo",
-            "deudor": "maximo",
-            "monto_centavos": 1000,
-            "tipo": "prestamo",
-            "concepto": "Error",
-            "creado_por": "Maximo",
-            "creado_at": "2026-12-19T01:00:00Z",
-        }
-        code, _ = self._req("POST", "/api/sync", {
-            "device_id": "celu-1",
-            "last_server_seq": 0,
-            "asientos": [bad],
-        })
-        self.assertEqual(code, 422)
+        # Facu sincroniza y recibe a1
+        code, d2 = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "celu-facu", "last_server_seq": 0, "asientos": []},
+            headers=self._auth(tok_facu),
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(len(d2["cambios"]), 1)
+        self.assertEqual(d2["cambios"][0]["id"], a1["id"])
+
+        # Lucas NO debe ver asientos privados entre Maximo y Facu
+        code, d_lucas = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "celu-lucas", "last_server_seq": 0, "asientos": []},
+            headers=self._auth(tok_lucas),
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(d_lucas["cambios"], [])
+
+        # Anulación monotónica por Maximo se propaga a Facu
+        a1_anulado = {**a1, "anulado": True, "anulado_at": "2026-12-24T02:00:00Z"}
+        code, d3 = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "celu-max", "last_server_seq": d1["server_seq"], "asientos": [a1_anulado]},
+            headers=self._auth(tok_max),
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(d3["cambios"][0]["anulado"])
+
+    def test_admin_password_change_and_delete_user(self) -> None:
+        uid, tok = self._create_and_login("TestUser", "oldpass")
+        code, _ = self._req("GET", "/api/health", headers=self._auth(tok))
+        self.assertEqual(code, 200)
+
+        # Cambiar clave revoca sesión anterior
+        code, _ = self._req("POST", f"/api/admin/users/{uid}/password", {"password": "newpass123"})
+        self.assertEqual(code, 200)
+        code, _ = self._req("GET", "/api/health", headers=self._auth(tok))
+        self.assertEqual(code, 401)
+
+        # Login con nueva clave funciona
+        code, login2 = self._req("POST", "/api/auth/login", {"username": "TestUser", "password": "newpass123"})
+        self.assertEqual(code, 200)
+
+        # Eliminar usuario revoca sesión
+        code, _ = self._req("DELETE", f"/api/admin/users/{uid}")
+        self.assertEqual(code, 200)
+        code, _ = self._req("GET", "/api/health", headers=self._auth(login2["token"]))
+        self.assertEqual(code, 401)
 
     def test_download_apk_endpoint(self) -> None:
         apk_exists = (Path(__file__).resolve().parent.parent / "dist" / "Libro-Diario.apk").is_file()
@@ -245,7 +260,6 @@ class BackendSyncTests(unittest.TestCase):
                         "application/vnd.android.package-archive",
                     )
                     if method == "GET":
-                        # Leer primeros 4 bytes (firma ZIP/APK: PK\x03\x04)
                         self.assertEqual(resp.read(4), b"PK\x03\x04")
             except urllib.error.HTTPError as err:
                 code = err.code

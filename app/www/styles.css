@@ -612,20 +612,166 @@ button {
   backdrop-filter: blur(8px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding-bottom: var(--safe-bottom);
   height: calc(var(--nav-h) + var(--safe-bottom));
 }
 
 .nav-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
+}
+
+.nav-badge {
+  position: absolute;
+  top: 7px;
+  right: calc(50% - 22px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--debe);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Login full-screen overlay */
+.login-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: var(--bg);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  overflow-y: auto;
+}
+
+.login-screen.open {
+  display: flex;
+}
+
+.login-box {
+  width: 100%;
+  max-width: 400px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 24px 20px;
+}
+
+.login-brand {
+  text-align: center;
+  margin-bottom: 18px;
+}
+
+.login-brand img {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+  margin-bottom: 8px;
+}
+
+.login-brand h2 {
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+}
+
+.login-error {
+  color: var(--debe);
+  font-size: 0.84rem;
+  margin-bottom: 12px;
+  min-height: 1.1em;
+}
+
+.advanced-server {
+  margin: 4px 0 14px;
+  font-size: 0.84rem;
+}
+
+.advanced-server summary {
+  cursor: pointer;
+  color: var(--muted);
+  margin-bottom: 8px;
+  user-select: none;
+}
+
+/* Friends cards */
+.friend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(42, 52, 70, 0.65);
+}
+
+.friend-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.friend-row:first-child {
+  padding-top: 0;
+}
+
+.friend-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-mini-ok {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: var(--haber-soft);
+  color: var(--haber);
+}
+
+.btn-mini-danger {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--debe-soft);
+  color: var(--debe);
+}
+
+.inline-add-form {
+  display: flex;
+  gap: 8px;
+}
+
+.inline-add-form input {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.warn-banner {
+  background: var(--warn-soft);
+  border: 1px solid rgba(245, 176, 65, 0.35);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 12px;
+  font-size: 0.88rem;
 }
 
 .nav-item .nav-icon {

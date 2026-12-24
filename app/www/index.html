@@ -43,7 +43,7 @@
       </div>
 
       <div class="section-head">
-        <h2>Cuentas por persona</h2>
+        <h2>Cuentas con tus amigos</h2>
         <span id="saldos-count" class="text-muted" style="font-size: 0.8rem;"></span>
       </div>
 
@@ -53,9 +53,8 @@
     <!-- VISTA 2: DEBE / HABER -->
     <section id="view-diario" class="view">
       <div class="ledger-controls">
-        <select id="filter-person" aria-label="Filtrar por persona">
+        <select id="filter-person" aria-label="Filtrar por amigo">
           <option value="mine">Todos mis movimientos</option>
-          <option value="all">Todo el grupo</option>
         </select>
         <label class="checkbox-pill">
           <input id="chk-anulados" type="checkbox" />
@@ -88,30 +87,54 @@
       </div>
     </section>
 
-    <!-- VISTA 3: AJUSTES Y SYNC -->
+    <!-- VISTA 3: AMIGOS -->
+    <section id="view-amigos" class="view">
+      <div id="card-incoming-requests" class="card hidden">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Solicitudes recibidas</h2>
+        <div id="incoming-requests-list"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h2 style="margin: 0; font-size: 1rem;">Agregar amigo</h2>
+          <button id="btn-refresh-friends" type="button" class="btn-mini">Actualizar</button>
+        </div>
+        <form id="form-friend-request" class="inline-add-form">
+          <input id="inp-friend-username" type="text" maxlength="40" placeholder="Nombre de usuario" autocomplete="off" required />
+          <button type="submit" class="btn btn-primary" style="padding: 10px 14px;">Enviar</button>
+        </form>
+        <div id="available-users-wrap" style="margin-top: 12px;"></div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Mis amigos (<span id="friends-count">0</span>)</h2>
+        <div id="friends-list"></div>
+      </div>
+
+      <div id="card-outgoing-requests" class="card hidden">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Solicitudes enviadas</h2>
+        <div id="outgoing-requests-list"></div>
+      </div>
+    </section>
+
+    <!-- VISTA 4: AJUSTES Y SYNC -->
     <section id="view-ajustes" class="view">
       <div class="card">
-        <h2 style="margin: 0 0 12px; font-size: 1rem;">Tu perfil y servidor Linux</h2>
+        <h2 style="margin: 0 0 12px; font-size: 1rem;">Tu cuenta y servidor Linux</h2>
         <form id="form-settings">
           <div class="field">
-            <label for="cfg-name">Tu nombre en el grupo</label>
-            <input id="cfg-name" type="text" maxlength="60" placeholder="Ej: Máximo" required />
-            <div class="field-hint">Define qué movimientos aparecen en tu DEBE y en tu HABER.</div>
+            <label for="cfg-name">Usuario conectado</label>
+            <input id="cfg-name" type="text" readonly style="opacity: 0.75;" />
+            <div class="field-hint">Los usuarios y contraseñas se administran desde la PC Linux.</div>
           </div>
 
           <div class="field">
-            <label for="cfg-server">URL del servidor Linux (Tailscale Funnel)</label>
-            <input id="cfg-server" type="url" inputmode="url" placeholder="Ej: https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" />
-            <div class="field-hint">Dejalo vacío si querés usar la app solo en este celular por ahora.</div>
-          </div>
-
-          <div class="field">
-            <label for="cfg-token">Clave de grupo</label>
-            <input id="cfg-token" type="password" placeholder="La clave compartida del servidor" />
+            <label for="cfg-server">URL del servidor Linux</label>
+            <input id="cfg-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" required />
           </div>
 
           <div class="btn-row">
-            <button type="submit" class="btn btn-primary">Guardar ajustes</button>
+            <button type="submit" class="btn btn-primary">Guardar URL</button>
             <button id="btn-test-server" type="button" class="btn btn-secondary">Probar conexión</button>
           </div>
         </form>
@@ -130,11 +153,12 @@
       </div>
 
       <div class="card">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Respaldo local (JSON)</h2>
-        <div class="btn-row">
+        <h2 style="margin: 0 0 10px; font-size: 1rem;">Respaldo y sesión</h2>
+        <div class="btn-row" style="margin-bottom: 10px;">
           <button id="btn-export" type="button" class="btn btn-secondary">Exportar JSON</button>
           <button id="btn-import" type="button" class="btn btn-secondary">Importar JSON</button>
         </div>
+        <button id="btn-logout" type="button" class="btn btn-danger btn-block">Cerrar sesión</button>
         <input id="input-import-file" type="file" accept="application/json" class="hidden" />
       </div>
     </section>
@@ -151,6 +175,11 @@
       <span class="nav-icon">📒</span>
       <span>DEBE / HABER</span>
     </button>
+    <button class="nav-item" data-view="amigos" type="button">
+      <span class="nav-icon">👥</span>
+      <span>Amigos</span>
+      <span id="nav-friends-badge" class="nav-badge hidden">0</span>
+    </button>
     <button class="nav-item" data-view="ajustes" type="button">
       <span class="nav-icon">⚙</span>
       <span>Ajustes</span>
@@ -163,6 +192,13 @@
       <div class="modal-head">
         <h3 id="modal-new-title">Nuevo movimiento</h3>
         <button id="btn-close-new" class="modal-close" type="button" aria-label="Cerrar">×</button>
+      </div>
+
+      <div id="no-friends-warning" class="warn-banner hidden">
+        <div style="margin-bottom: 8px;">
+          Todavía no tenés amigos agregados. Enviá o aceptá una solicitud de amistad para cargar movimientos.
+        </div>
+        <button id="btn-goto-friends" type="button" class="btn btn-primary btn-block">Ir a Amigos</button>
       </div>
 
       <form id="form-asiento">
@@ -178,9 +214,8 @@
         </div>
 
         <div class="field">
-          <label for="inp-persona" id="lbl-persona">¿A quién le prestaste?</label>
-          <input id="inp-persona" type="text" list="datalist-personas" maxlength="60" placeholder="Nombre del amigo" autocomplete="off" required />
-          <datalist id="datalist-personas"></datalist>
+          <label for="inp-persona" id="lbl-persona">Elegí un amigo</label>
+          <select id="inp-persona" required></select>
           <div id="quick-people-chips" class="chips"></div>
         </div>
 
@@ -204,7 +239,7 @@
           <input id="inp-fecha" type="date" required />
         </div>
 
-        <button type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
+        <button id="btn-submit-asiento" type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
       </form>
     </div>
   </div>
@@ -221,30 +256,35 @@
     </div>
   </div>
 
-  <!-- MODAL: ONBOARDING INICIAL -->
-  <div id="modal-onboarding" class="modal-backdrop" role="dialog" aria-modal="true">
-    <div class="modal-sheet">
-      <div class="modal-head">
-        <h3>Bienvenido a Libro Diario</h3>
+  <!-- PANTALLA DE LOGIN -->
+  <div id="login-screen" class="login-screen" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="login-box">
+      <div class="login-brand">
+        <img src="./icon.svg" alt="Libro Diario" />
+        <h2 id="login-title">Libro Diario</h2>
+        <div class="text-muted" style="font-size: 0.86rem;">Iniciá sesión con la cuenta creada por el admin</div>
       </div>
-      <p class="text-muted" style="margin-top: 0; font-size: 0.9rem;">
-        Guardá préstamos y pagos en formato <strong>DEBE y HABER</strong> directo en tu celular, sin internet.
-      </p>
-      <form id="form-onboarding">
+
+      <form id="form-login">
         <div class="field">
-          <label for="ob-name">¿Cómo te llamás?</label>
-          <input id="ob-name" type="text" maxlength="60" placeholder="Ej: Máximo" required />
+          <label for="login-user">Usuario</label>
+          <input id="login-user" type="text" maxlength="40" autocomplete="username" placeholder="Ej: Maximo" required />
         </div>
         <div class="field">
-          <label for="ob-server">URL del servidor Linux</label>
-          <input id="ob-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" />
-          <div class="field-hint">Ya viene pre-cargada para sincronizar cuando la PC esté prendida.</div>
+          <label for="login-pass">Contraseña</label>
+          <input id="login-pass" type="password" maxlength="128" autocomplete="current-password" placeholder="Tu contraseña" required />
         </div>
-        <div class="field">
-          <label for="ob-token">Clave de grupo</label>
-          <input id="ob-token" type="password" placeholder="Pedile la clave al dueño del servidor" />
-        </div>
-        <button type="submit" class="btn btn-primary btn-block">Empezar</button>
+
+        <details class="advanced-server">
+          <summary>Configuración del servidor Linux</summary>
+          <div class="field" style="margin-bottom: 0;">
+            <label for="login-server">URL del servidor</label>
+            <input id="login-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" required />
+          </div>
+        </details>
+
+        <div id="login-error" class="login-error"></div>
+        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-block">Iniciar sesión</button>
       </form>
     </div>
   </div>

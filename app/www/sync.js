@@ -1,6 +1,6 @@
-// Motor de sincronización por eventos (CERO polling, cliente nativo Android + timeout corto)
+// Motor de autenticación, amigos y sincronización por eventos (CERO polling, timeout corto)
 
-import { applySyncResult, getAllConfig, getDirtyAsientos } from './db.js';
+import { applySyncResult, getAllConfig, getDirtyAsientos, saveFriendState } from './db.js';
 
 const AUTO_SYNC_TIMEOUT_MS = 4500;
 const MANUAL_SYNC_TIMEOUT_MS = 8500;
@@ -12,7 +12,7 @@ const listeners = new Set();
 
 let currentState = {
   status: 'idle', // idle | syncing | synced | offline | error | unconfigured
-  message: 'Sin configurar',
+  message: 'Sin sesión',
   pendingCount: 0,
   lastSyncAt: null,
   lastError: null,
@@ -43,7 +43,6 @@ export function cleanServerUrl(raw) {
   const trimmed = String(raw || '').trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  // tailscale serve escucha únicamente en HTTPS (puerto 443)
   if (/\.ts\.net(\/|$)/i.test(trimmed)) return `https://${trimmed}`;
   return `http://${trimmed}`;
 }
@@ -69,16 +68,16 @@ function describeNetworkError(err, timeoutMs) {
   const lower = raw.toLowerCase();
 
   if ((err && err.name === 'AbortError') || lower.includes('timeout') || lower.includes('timed out')) {
-    return `Tiempo agotado (${(timeoutMs / 1000).toFixed(1)}s). ¿PC apagada o Tailscale desconectado?`;
+    return `Tiempo agotado (${(timeoutMs / 1000).toFixed(1)}s). ¿La PC Linux está apagada?`;
   }
   if (lower.includes('unknownhost') || lower.includes('unable to resolve host') || lower.includes('dns')) {
-    return 'No se resolvió el dominio. Revisá que Tailscale esté encendido en este celular.';
+    return 'No se resolvió el dominio del servidor.';
   }
   if (lower.includes('ssl') || lower.includes('cert') || lower.includes('handshake')) {
     return `Error TLS/HTTPS: ${raw}`;
   }
-  if (lower.includes('connect') || lower.includes('refused') || lower.includes('unreachable')) {
-    return 'Conexión rechazada o sin ruta hacia la PC (¿PC apagada o Tailscale apagado?).';
+  if (lower.includes('connect') || lower.includes('refused') || lower.includes('unreachable') || lower.includes('failed to fetch')) {
+    return 'No se pudo conectar al servidor (¿PC Linux apagada?).';
   }
   return raw ? `Error de red: ${raw}` : 'No se pudo conectar al servidor.';
 }
@@ -118,17 +117,12 @@ async function requestJsonWithTimeout(url, { method = 'GET', headers = {}, bodyO
           // mantener string si no es JSON
         }
       }
-      return {
-        ok: status >= 200 && status < 300,
-        status,
-        data,
-      };
+      return { ok: status >= 200 && status < 300, status, data };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  // Navegador web estándar (PC o Chrome móvil)
   const controller = new AbortController();
   let timer;
   const timeoutPromise = new Promise((_, reject) => {
@@ -153,15 +147,173 @@ async function requestJsonWithTimeout(url, { method = 'GET', headers = {}, bodyO
     } catch {
       data = null;
     }
-    return {
-      ok: res.ok,
-      status: res.status,
-      data,
-    };
+    return { ok: res.ok, status: res.status, data };
   } finally {
     clearTimeout(timer);
   }
 }
+
+function authHeaders(token, extra = {}) {
+  const headers = { ...extra };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+// --- Auth & Friends API ---
+
+export async function loginWithServer(serverUrl, username, password) {
+  const base = cleanServerUrl(serverUrl);
+  if (!base) {
+    return { ok: false, message: 'Ingresá la URL del servidor Linux.' };
+  }
+  try {
+    const res = await requestJsonWithTimeout(
+      `${base}/api/auth/login`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        bodyObj: { username, password },
+      },
+      MANUAL_SYNC_TIMEOUT_MS
+    );
+    if (res.status === 401) {
+      return { ok: false, message: (res.data && res.data.detail) || 'Usuario o contraseña incorrectos.' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: (res.data && res.data.detail) || `Error del servidor (HTTP ${res.status}).` };
+    }
+    return { ok: true, data: res.data, serverUrl: base };
+  } catch (err) {
+    return { ok: false, message: describeNetworkError(err, MANUAL_SYNC_TIMEOUT_MS) };
+  }
+}
+
+export async function logoutFromServer() {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(cfg.server_url);
+  if (!base || !cfg.auth_token) return;
+  try {
+    await requestJsonWithTimeout(
+      `${base}/api/auth/logout`,
+      { method: 'POST', headers: authHeaders(cfg.auth_token) },
+      3000
+    );
+  } catch {
+    // Si la PC está apagada, igual cerramos sesión localmente
+  }
+}
+
+export async function fetchFriendsFromServer() {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(cfg.server_url);
+  if (!base || !cfg.auth_token) {
+    return { ok: false, message: 'Iniciá sesión primero.' };
+  }
+  try {
+    const res = await requestJsonWithTimeout(
+      `${base}/api/friends`,
+      { method: 'GET', headers: authHeaders(cfg.auth_token) },
+      MANUAL_SYNC_TIMEOUT_MS
+    );
+    if (res.status === 401) {
+      return { ok: false, authError: true, message: 'Sesión vencida. Volvé a iniciar sesión.' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: `Error del servidor (HTTP ${res.status}).` };
+    }
+    await saveFriendState(res.data);
+    return { ok: true, data: res.data };
+  } catch (err) {
+    return { ok: false, unreachable: true, message: describeNetworkError(err, MANUAL_SYNC_TIMEOUT_MS) };
+  }
+}
+
+export async function sendFriendRequestApi(targetUsername) {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(cfg.server_url);
+  if (!base || !cfg.auth_token) {
+    return { ok: false, message: 'Iniciá sesión primero.' };
+  }
+  try {
+    const res = await requestJsonWithTimeout(
+      `${base}/api/friends/request`,
+      {
+        method: 'POST',
+        headers: authHeaders(cfg.auth_token, { 'Content-Type': 'application/json' }),
+        bodyObj: { username: targetUsername },
+      },
+      MANUAL_SYNC_TIMEOUT_MS
+    );
+    if (res.status === 401) {
+      return { ok: false, authError: true, message: 'Sesión vencida. Volvé a iniciar sesión.' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: (res.data && res.data.detail) || `Error (HTTP ${res.status}).` };
+    }
+    await saveFriendState(res.data);
+    return { ok: true, data: res.data };
+  } catch (err) {
+    return { ok: false, message: describeNetworkError(err, MANUAL_SYNC_TIMEOUT_MS) };
+  }
+}
+
+export async function respondFriendRequestApi(requestId, action) {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(cfg.server_url);
+  if (!base || !cfg.auth_token) {
+    return { ok: false, message: 'Iniciá sesión primero.' };
+  }
+  try {
+    const res = await requestJsonWithTimeout(
+      `${base}/api/friends/respond`,
+      {
+        method: 'POST',
+        headers: authHeaders(cfg.auth_token, { 'Content-Type': 'application/json' }),
+        bodyObj: { request_id: requestId, action },
+      },
+      MANUAL_SYNC_TIMEOUT_MS
+    );
+    if (res.status === 401) {
+      return { ok: false, authError: true, message: 'Sesión vencida. Volvé a iniciar sesión.' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: (res.data && res.data.detail) || `Error (HTTP ${res.status}).` };
+    }
+    await saveFriendState(res.data);
+    return { ok: true, data: res.data };
+  } catch (err) {
+    return { ok: false, message: describeNetworkError(err, MANUAL_SYNC_TIMEOUT_MS) };
+  }
+}
+
+export async function removeFriendApi(username) {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(cfg.server_url);
+  if (!base || !cfg.auth_token) {
+    return { ok: false, message: 'Iniciá sesión primero.' };
+  }
+  try {
+    const res = await requestJsonWithTimeout(
+      `${base}/api/friends/${encodeURIComponent(username)}`,
+      { method: 'DELETE', headers: authHeaders(cfg.auth_token) },
+      MANUAL_SYNC_TIMEOUT_MS
+    );
+    if (res.status === 401) {
+      return { ok: false, authError: true, message: 'Sesión vencida. Volvé a iniciar sesión.' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: `Error (HTTP ${res.status}).` };
+    }
+    await saveFriendState(res.data);
+    return { ok: true, data: res.data };
+  } catch (err) {
+    return { ok: false, message: describeNetworkError(err, MANUAL_SYNC_TIMEOUT_MS) };
+  }
+}
+
+// --- Sync ---
 
 export async function refreshPendingCount() {
   const [dirty, cfg] = await Promise.all([getDirtyAsientos(), getAllConfig()]);
@@ -169,9 +321,9 @@ export async function refreshPendingCount() {
   let status = currentState.status;
   let message = currentState.message;
 
-  if (!url) {
+  if (!url || !cfg.auth_token) {
     status = 'unconfigured';
-    message = dirty.length > 0 ? `${dirty.length} local(es) · sin servidor` : 'Modo local';
+    message = 'Sin sesión';
   } else if (status === 'idle' || status === 'unconfigured') {
     status = dirty.length > 0 ? 'offline' : 'synced';
     message = dirty.length > 0 ? `${dirty.length} pendiente(s)` : 'Al día';
@@ -186,23 +338,20 @@ export async function refreshPendingCount() {
   return dirty.length;
 }
 
-export async function testServerConnection(serverUrl, syncToken = '') {
-  const base = cleanServerUrl(serverUrl);
+export async function testServerConnection(serverUrl) {
+  const cfg = await getAllConfig();
+  const base = cleanServerUrl(serverUrl || cfg.server_url);
   if (!base) {
     return { ok: false, message: 'Ingresá una URL del servidor.' };
-  }
-  const headers = {};
-  if (syncToken && syncToken.trim()) {
-    headers['X-Sync-Token'] = syncToken.trim();
   }
   try {
     const res = await requestJsonWithTimeout(
       `${base}/api/health`,
-      { method: 'GET', headers },
+      { method: 'GET', headers: authHeaders(cfg.auth_token) },
       MANUAL_SYNC_TIMEOUT_MS
     );
     if (res.status === 401) {
-      return { ok: false, message: 'Clave de grupo inválida.' };
+      return { ok: false, authError: true, message: 'Sesión inválida o expirada. Volvé a iniciar sesión.' };
     }
     if (!res.ok) {
       return { ok: false, message: `El servidor respondió HTTP ${res.status}.` };
@@ -210,7 +359,7 @@ export async function testServerConnection(serverUrl, syncToken = '') {
     const data = res.data || {};
     return {
       ok: true,
-      message: `Conectado (${data.asientos_activos ?? data.asientos_total ?? 0} asientos activos).`,
+      message: `Conectado como ${data.username || cfg.my_name} (${data.asientos_activos ?? 0} asientos).`,
       data,
     };
   } catch (err) {
@@ -240,10 +389,10 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
     const base = cleanServerUrl(cfg.server_url);
     const dirty = await getDirtyAsientos();
 
-    if (!base) {
+    if (!base || !cfg.auth_token) {
       emit({
         status: 'unconfigured',
-        message: dirty.length > 0 ? `${dirty.length} local(es)` : 'Modo local',
+        message: 'Sin sesión',
         pendingCount: dirty.length,
         lastSyncAt: cfg.last_sync_at || null,
         lastError: null,
@@ -257,9 +406,9 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
         message: dirty.length > 0 ? `Sin red · ${dirty.length} pend.` : 'Sin red',
         pendingCount: dirty.length,
         lastSyncAt: cfg.last_sync_at || null,
-        lastError: 'El celular reporta que no tiene conexión a internet.',
+        lastError: 'El dispositivo no tiene conexión a internet.',
       });
-      return { ok: false, offline: true, errorDetail: 'Sin conexión a internet en el celular.' };
+      return { ok: false, offline: true, errorDetail: 'Sin conexión a internet.' };
     }
 
     if (isAuto) {
@@ -272,11 +421,6 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
       pendingCount: dirty.length,
       lastSyncAt: cfg.last_sync_at || null,
     });
-
-    const headers = { 'Content-Type': 'application/json' };
-    if (cfg.sync_token) {
-      headers['X-Sync-Token'] = cfg.sync_token;
-    }
 
     const payload = {
       device_id: cfg.device_id,
@@ -302,17 +446,17 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
         `${base}/api/sync`,
         {
           method: 'POST',
-          headers,
+          headers: authHeaders(cfg.auth_token, { 'Content-Type': 'application/json' }),
           bodyObj: payload,
         },
         timeoutMs
       );
 
       if (res.status === 401) {
-        const detail = 'Clave de grupo inválida (HTTP 401).';
+        const detail = 'Sesión vencida o revocada. Volvé a iniciar sesión en Ajustes.';
         emit({
           status: 'error',
-          message: 'Clave de grupo inválida',
+          message: 'Sesión vencida',
           pendingCount: dirty.length,
           lastError: detail,
         });
@@ -346,12 +490,13 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
         ok: true,
         received: (data.cambios || []).length,
         sent: (data.aceptados || []).length,
+        rejected: (data.rechazados || []).length,
       };
     } catch (err) {
       const detail = describeNetworkError(err, timeoutMs);
       emit({
         status: 'offline',
-        message: dirty.length > 0 ? `Sin conexión · ${dirty.length} pend.` : 'Sin conexión',
+        message: dirty.length > 0 ? `PC apagada · ${dirty.length} pend.` : 'PC apagada',
         pendingCount: dirty.length,
         lastError: detail,
       });
@@ -367,9 +512,6 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
   }
 }
 
-/**
- * Conecta los eventos pasivos del ciclo de vida (sin timers ni polling en segundo plano).
- */
 export function attachEventSyncListeners(onDataUpdated) {
   document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible') {

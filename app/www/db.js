@@ -72,6 +72,14 @@ export async function setConfig(key, value) {
   await runTx(STORE_CONFIG, 'readwrite', (store) => store.put({ key, value }));
 }
 
+export async function setConfigBulk(entries) {
+  await runTx(STORE_CONFIG, 'readwrite', (store) => {
+    for (const [key, value] of Object.entries(entries)) {
+      store.put({ key, value });
+    }
+  });
+}
+
 export async function getAllConfig() {
   const rows = await runTx(STORE_CONFIG, 'readonly', (store) => store.getAll());
   const out = {};
@@ -85,7 +93,32 @@ export async function getAllConfig() {
   if (typeof out.last_server_seq !== 'number') {
     out.last_server_seq = 0;
   }
+  if (!Array.isArray(out.friends)) out.friends = [];
+  if (!Array.isArray(out.incoming_requests)) out.incoming_requests = [];
+  if (!Array.isArray(out.outgoing_requests)) out.outgoing_requests = [];
+  if (!Array.isArray(out.available_users)) out.available_users = [];
   return out;
+}
+
+export async function clearSessionAndData(keepServerUrl = true) {
+  const cfg = await getAllConfig();
+  const savedUrl = keepServerUrl ? cfg.server_url || '' : '';
+  const savedDeviceId = cfg.device_id || generateUUID();
+
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_ASIENTOS, STORE_CONFIG], 'readwrite');
+    tx.objectStore(STORE_ASIENTOS).clear();
+    const cfgStore = tx.objectStore(STORE_CONFIG);
+    cfgStore.clear();
+    cfgStore.put({ key: 'device_id', value: savedDeviceId });
+    cfgStore.put({ key: 'last_server_seq', value: 0 });
+    if (savedUrl) {
+      cfgStore.put({ key: 'server_url', value: savedUrl });
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function getAllAsientos() {
@@ -144,11 +177,32 @@ export async function anularLocalAsiento(id, anuladoPor) {
   });
 }
 
+export async function saveFriendState(friendData) {
+  if (!friendData) return;
+  const patch = {};
+  if (Array.isArray(friendData.friends)) patch.friends = friendData.friends;
+  if (Array.isArray(friendData.incoming_requests)) patch.incoming_requests = friendData.incoming_requests;
+  if (Array.isArray(friendData.outgoing_requests)) patch.outgoing_requests = friendData.outgoing_requests;
+  if (Array.isArray(friendData.available_users)) patch.available_users = friendData.available_users;
+  if (Object.keys(patch).length > 0) {
+    await setConfigBulk(patch);
+  }
+}
+
 /**
  * Aplica los resultados de una sincronización en una sola transacción IndexedDB.
  * Respeta la regla monotónica: si un asiento ya fue anulado localmente, no vuelve a activo.
  */
-export async function applySyncResult({ aceptados = [], cambios = [], server_seq, server_time }) {
+export async function applySyncResult({
+  aceptados = [],
+  cambios = [],
+  server_seq,
+  server_time,
+  friends,
+  incoming_requests,
+  outgoing_requests,
+  available_users,
+}) {
   const db = await openDB();
 
   await new Promise((resolve, reject) => {
@@ -162,7 +216,6 @@ export async function applySyncResult({ aceptados = [], cambios = [], server_seq
     allReq.onsuccess = () => {
       const existingById = new Map((allReq.result || []).map((r) => [r.id, r]));
 
-      // 1. Marcar como sincronizados los aceptados que no estén pendientes por una anulación más nueva
       for (const id of aceptadosSet) {
         const local = existingById.get(id);
         if (local && !cambiosById.has(id)) {
@@ -170,14 +223,12 @@ export async function applySyncResult({ aceptados = [], cambios = [], server_seq
         }
       }
 
-      // 2. Fusionar cambios del servidor
       for (const remote of cambios) {
         const local = existingById.get(remote.id);
         const localAnulado = Boolean(local && local.anulado);
         const remoteAnulado = Boolean(remote.anulado);
 
         if (localAnulado && !remoteAnulado) {
-          // Conserva anulación local pendiente de subir
           store.put({
             ...remote,
             anulado: true,
@@ -201,6 +252,10 @@ export async function applySyncResult({ aceptados = [], cambios = [], server_seq
         key: 'last_sync_at',
         value: server_time || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
       });
+      if (Array.isArray(friends)) cfgStore.put({ key: 'friends', value: friends });
+      if (Array.isArray(incoming_requests)) cfgStore.put({ key: 'incoming_requests', value: incoming_requests });
+      if (Array.isArray(outgoing_requests)) cfgStore.put({ key: 'outgoing_requests', value: outgoing_requests });
+      if (Array.isArray(available_users)) cfgStore.put({ key: 'available_users', value: available_users });
     };
 
     allReq.onerror = () => reject(allReq.error);

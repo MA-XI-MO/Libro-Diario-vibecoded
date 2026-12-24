@@ -1,11 +1,14 @@
 import {
   anularLocalAsiento,
+  clearSessionAndData,
   generateUUID,
   getAllAsientos,
   getAllConfig,
+  getDirtyAsientos,
   importAsientosBulk,
   saveLocalAsiento,
   setConfig,
+  setConfigBulk,
 } from './db.js';
 import {
   buildLedgerView,
@@ -21,9 +24,15 @@ import {
 import {
   attachEventSyncListeners,
   cleanServerUrl,
+  fetchFriendsFromServer,
   getSyncState,
+  loginWithServer,
+  logoutFromServer,
   onSyncState,
   refreshPendingCount,
+  removeFriendApi,
+  respondFriendRequestApi,
+  sendFriendRequestApi,
   syncNow,
   testServerConnection,
 } from './sync.js';
@@ -31,17 +40,21 @@ import {
 const DEFAULT_SERVER_URL = 'https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net';
 
 const state = {
-  config: {},
+  config: {
+    friends: [],
+    incoming_requests: [],
+    outgoing_requests: [],
+    available_users: [],
+  },
   asientos: [],
   activeView: 'saldos',
   filterMode: 'mine',
   showAnulados: false,
-  formDir: 'haber', // 'haber' | 'debe'
-  formTipo: 'prestamo', // 'prestamo' | 'pago'
+  formDir: 'haber',
+  formTipo: 'prestamo',
   selectedAsientoId: null,
 };
 
-// Elementos del DOM
 const $ = (id) => document.getElementById(id);
 const els = {
   headerUser: $('header-user'),
@@ -59,9 +72,19 @@ const els = {
   footHaber: $('foot-haber'),
   ledgerSummaryLabel: $('ledger-summary-label'),
   ledgerSummaryVal: $('ledger-summary-val'),
+  navFriendsBadge: $('nav-friends-badge'),
+  cardIncoming: $('card-incoming-requests'),
+  incomingList: $('incoming-requests-list'),
+  cardOutgoing: $('card-outgoing-requests'),
+  outgoingList: $('outgoing-requests-list'),
+  formFriendReq: $('form-friend-request'),
+  inpFriendUsername: $('inp-friend-username'),
+  btnRefreshFriends: $('btn-refresh-friends'),
+  availableUsersWrap: $('available-users-wrap'),
+  friendsCount: $('friends-count'),
+  friendsList: $('friends-list'),
   cfgName: $('cfg-name'),
   cfgServer: $('cfg-server'),
-  cfgToken: $('cfg-token'),
   syncInfoBox: $('sync-info-box'),
   formSettings: $('form-settings'),
   btnTestServer: $('btn-test-server'),
@@ -69,16 +92,19 @@ const els = {
   btnResyncFull: $('btn-resync-full'),
   btnExport: $('btn-export'),
   btnImport: $('btn-import'),
+  btnLogout: $('btn-logout'),
   inputImportFile: $('input-import-file'),
   btnFab: $('btn-fab'),
   modalNew: $('modal-new'),
   btnCloseNew: $('btn-close-new'),
+  noFriendsWarning: $('no-friends-warning'),
+  btnGotoFriends: $('btn-goto-friends'),
   formAsiento: $('form-asiento'),
+  btnSubmitAsiento: $('btn-submit-asiento'),
   dirToggle: $('dir-toggle'),
   tipoToggle: $('tipo-toggle'),
   lblPersona: $('lbl-persona'),
   inpPersona: $('inp-persona'),
-  datalistPersonas: $('datalist-personas'),
   quickPeopleChips: $('quick-people-chips'),
   inpMonto: $('inp-monto'),
   inpConcepto: $('inp-concepto'),
@@ -87,11 +113,13 @@ const els = {
   btnCloseDetail: $('btn-close-detail'),
   detailList: $('detail-list'),
   btnAnularAsiento: $('btn-anular-asiento'),
-  modalOnboarding: $('modal-onboarding'),
-  formOnboarding: $('form-onboarding'),
-  obName: $('ob-name'),
-  obServer: $('ob-server'),
-  obToken: $('ob-token'),
+  loginScreen: $('login-screen'),
+  formLogin: $('form-login'),
+  loginUser: $('login-user'),
+  loginPass: $('login-pass'),
+  loginServer: $('login-server'),
+  loginError: $('login-error'),
+  btnLoginSubmit: $('btn-login-submit'),
   toast: $('toast'),
 };
 
@@ -100,7 +128,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2800);
 }
 
 function escapeHtml(text) {
@@ -123,12 +151,31 @@ function formatDateTime(iso) {
   });
 }
 
+function detectDefaultServerUrl() {
+  const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const isLocalHost = !isNative && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+  return isLocalHost ? window.location.origin : DEFAULT_SERVER_URL;
+}
+
 async function reloadData() {
   const [config, asientos] = await Promise.all([getAllConfig(), getAllAsientos()]);
   state.config = config;
   state.asientos = asientos;
   await refreshPendingCount();
   renderAll();
+}
+
+function showLoginScreen(errorMsg = '') {
+  els.loginServer.value = state.config.server_url || detectDefaultServerUrl();
+  els.loginError.textContent = errorMsg;
+  els.loginPass.value = '';
+  els.loginScreen.classList.add('open');
+  setTimeout(() => els.loginUser.focus(), 60);
+}
+
+function hideLoginScreen() {
+  els.loginScreen.classList.remove('open');
+  els.loginError.textContent = '';
 }
 
 function switchView(viewName) {
@@ -139,16 +186,21 @@ function switchView(viewName) {
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
-  els.btnFab.classList.toggle('hidden', viewName === 'ajustes');
+  els.btnFab.classList.toggle('hidden', viewName === 'ajustes' || viewName === 'amigos');
+
+  if (viewName === 'amigos' && state.config.auth_token) {
+    refreshFriendsSilently();
+  }
 }
 
 function renderAll() {
   const myName = state.config.my_name || '';
-  els.headerUser.textContent = myName ? `Cuenta de ${myName}` : 'Configurá tu nombre';
+  els.headerUser.textContent = myName ? `Cuenta de ${myName}` : 'Iniciá sesión';
 
   renderSaldos(myName);
   renderFilterOptions(myName);
   renderLedger(myName);
+  renderFriends();
   renderSettings();
 }
 
@@ -161,17 +213,24 @@ function renderSaldos(myName) {
   }`;
   els.heroHaber.textContent = formatMoney(summary.meDebenNeto);
   els.heroDebe.textContent = formatMoney(summary.deboNeto);
-  els.saldosCount.textContent = `${summary.personas.length} persona(s)`;
+  els.saldosCount.textContent = `${summary.personas.length} cuenta(s)`;
 
   if (summary.personas.length === 0) {
+    const friendsCount = (state.config.friends || []).length;
+    const hint =
+      friendsCount === 0
+        ? 'Primero agregá a tu amigo en la pestaña <strong>Amigos</strong>.'
+        : 'Tocá el botón <strong>+</strong> para anotar tu primer préstamo o pago.';
     els.personList.innerHTML = `
       <div class="card empty-state">
         <strong>Todavía no hay movimientos</strong>
-        <p>Tocá el botón <strong>+</strong> para anotar tu primer préstamo o pago.</p>
+        <p>${hint}</p>
       </div>
     `;
     return;
   }
+
+  const friendsKeySet = new Set((state.config.friends || []).map((f) => nameKey(f)));
 
   els.personList.innerHTML = summary.personas
     .map((p) => {
@@ -185,10 +244,10 @@ function renderSaldos(myName) {
         badgeText = `Le debés ${formatMoney(-p.neto)}`;
       }
 
-      const saldarBtn =
-        p.neto !== 0
-          ? `<button class="btn-mini" type="button" data-action="saldar" data-person="${escapeHtml(p.nombre)}" data-neto="${p.neto}">Saldar</button>`
-          : '';
+      const canSaldar = p.neto !== 0 && friendsKeySet.has(p.key);
+      const saldarBtn = canSaldar
+        ? `<button class="btn-mini" type="button" data-action="saldar" data-person="${escapeHtml(p.nombre)}" data-neto="${p.neto}">Saldar</button>`
+        : '';
 
       return `
         <div class="person-card">
@@ -207,13 +266,23 @@ function renderSaldos(myName) {
 }
 
 function renderFilterOptions(myName) {
-  const people = listKnownPeople(state.asientos, myName);
-  const prev = state.filterMode;
+  const friends = state.config.friends || [];
+  const fromHistory = listKnownPeople(state.asientos, myName);
+  const seen = new Map();
+  for (const name of [...friends, ...fromHistory]) {
+    const k = nameKey(name);
+    if (k && !seen.has(k)) seen.set(k, name);
+  }
+  const people = Array.from(seen.values()).sort((a, b) =>
+    a.localeCompare(b, 'es', { sensitivity: 'base' })
+  );
 
+  const prev = state.filterMode;
   const opts = [
     `<option value="mine">Todos mis movimientos</option>`,
-    `<option value="all">Todo el grupo</option>`,
-    ...people.map((name) => `<option value="person:${escapeHtml(nameKey(name))}">Con ${escapeHtml(name)}</option>`),
+    ...people.map(
+      (name) => `<option value="person:${escapeHtml(nameKey(name))}">Con ${escapeHtml(name)}</option>`
+    ),
   ];
 
   els.filterPerson.innerHTML = opts.join('');
@@ -233,27 +302,25 @@ function renderLedger(myName) {
       <tr>
         <td colspan="3" class="empty-state">
           <strong>Sin asientos en esta vista</strong>
-          <p>Usá el botón <strong>+</strong> para registrar un movimiento.</p>
+          <p>Usá el botón <strong>+</strong> para registrar un movimiento con un amigo.</p>
         </td>
       </tr>
     `;
   } else {
     els.ledgerTbody.innerHTML = ledger.rows
-      .map(({ asiento: a, debe, haber, contraparte, tercero }) => {
+      .map(({ asiento: a, debe, haber, contraparte }) => {
         const tags = [];
         if (a.tipo === 'pago') tags.push('<span class="tag tag-pago">Pago</span>');
         if (a.dirty) tags.push('<span class="tag tag-dirty">Pendiente</span>');
         if (a.anulado) tags.push('<span class="tag tag-anulado">Anulado</span>');
 
-        const debeCell = tercero
-          ? `<span class="text-muted">${formatMoney(a.monto_centavos)}</span>`
-          : debe > 0
+        const debeCell =
+          debe > 0
             ? `<span class="text-debe">${formatMoney(debe)}</span>`
             : `<span class="text-muted">—</span>`;
 
-        const haberCell = tercero
-          ? `<span class="text-muted">tercero</span>`
-          : haber > 0
+        const haberCell =
+          haber > 0
             ? `<span class="text-haber">${formatMoney(haber)}</span>`
             : `<span class="text-muted">—</span>`;
 
@@ -293,6 +360,95 @@ function renderLedger(myName) {
   }
 }
 
+function renderFriends() {
+  const friends = state.config.friends || [];
+  const incoming = state.config.incoming_requests || [];
+  const outgoing = state.config.outgoing_requests || [];
+  const available = state.config.available_users || [];
+
+  // Badge en barra inferior
+  if (incoming.length > 0) {
+    els.navFriendsBadge.textContent = String(incoming.length);
+    els.navFriendsBadge.classList.remove('hidden');
+  } else {
+    els.navFriendsBadge.classList.add('hidden');
+  }
+
+  // Solicitudes recibidas
+  els.cardIncoming.classList.toggle('hidden', incoming.length === 0);
+  els.incomingList.innerHTML = incoming
+    .map(
+      (req) => `
+      <div class="friend-row">
+        <div>
+          <strong>${escapeHtml(req.username)}</strong>
+          <div class="text-muted" style="font-size: 0.78rem;">Quiere agregarte como amigo</div>
+        </div>
+        <div class="friend-actions">
+          <button type="button" class="btn-mini-ok" data-accept="${req.request_id}">Aceptar</button>
+          <button type="button" class="btn-mini-danger" data-reject="${req.request_id}">Rechazar</button>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+
+  // Usuarios disponibles para enviar solicitud con 1 toque
+  if (available.length > 0) {
+    els.availableUsersWrap.innerHTML = `
+      <div class="field-hint" style="margin-bottom: 6px;">Usuarios disponibles en el servidor:</div>
+      <div class="chips">
+        ${available
+          .map(
+            (u) =>
+              `<button type="button" class="chip" data-quick-add="${escapeHtml(u)}">+ ${escapeHtml(u)}</button>`
+          )
+          .join('')}
+      </div>
+    `;
+  } else {
+    els.availableUsersWrap.innerHTML = '';
+  }
+
+  // Lista de amigos confirmados
+  els.friendsCount.textContent = String(friends.length);
+  if (friends.length === 0) {
+    els.friendsList.innerHTML = `<div class="text-muted" style="font-size: 0.88rem;">Todavía no tenés amigos confirmados.</div>`;
+  } else {
+    els.friendsList.innerHTML = friends
+      .map(
+        (name) => `
+        <div class="friend-row">
+          <strong>${escapeHtml(name)}</strong>
+          <div class="friend-actions">
+            <button type="button" class="btn-mini" data-view-friend="${escapeHtml(nameKey(name))}">Ver cuenta</button>
+            <button type="button" class="btn-mini-danger" data-remove-friend="${escapeHtml(name)}">Quitar</button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  // Solicitudes enviadas
+  els.cardOutgoing.classList.toggle('hidden', outgoing.length === 0);
+  els.outgoingList.innerHTML = outgoing
+    .map(
+      (req) => `
+      <div class="friend-row">
+        <div>
+          <strong>${escapeHtml(req.username)}</strong>
+          <div class="text-muted" style="font-size: 0.78rem;">Esperando que acepte...</div>
+        </div>
+        <div class="friend-actions">
+          <button type="button" class="btn-mini-danger" data-remove-friend="${escapeHtml(req.username)}">Cancelar</button>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
 function renderSyncInfoBox() {
   const dirtyCount = state.asientos.filter((a) => a.dirty).length;
   const totalCount = state.asientos.length;
@@ -302,6 +458,7 @@ function renderSyncInfoBox() {
     : '';
   els.syncInfoBox.innerHTML = `
     <div><strong>Asientos locales:</strong> ${totalCount} (${dirtyCount} pendiente(s) de subir)</div>
+    <div><strong>Amigos sincronizados:</strong> ${(state.config.friends || []).length}</div>
     <div><strong>Última sincronización:</strong> ${escapeHtml(formatDateTime(state.config.last_sync_at))}</div>
     <div><strong>Secuencia servidor:</strong> #${state.config.last_server_seq || 0}</div>
     ${errorLine}
@@ -311,11 +468,10 @@ function renderSyncInfoBox() {
 function renderSettings() {
   els.cfgName.value = state.config.my_name || '';
   els.cfgServer.value = state.config.server_url || '';
-  els.cfgToken.value = state.config.sync_token || '';
   renderSyncInfoBox();
 }
 
-// Modal: Nuevo asiento
+// Modal: Nuevo asiento (selector cerrado a amigos)
 function setFormDirection(dir) {
   state.formDir = dir;
   els.dirToggle.querySelectorAll('.seg-btn').forEach((b) => {
@@ -335,35 +491,49 @@ function setFormTipo(tipo) {
 function updatePersonaLabel() {
   if (state.formDir === 'haber') {
     els.lblPersona.textContent =
-      state.formTipo === 'pago' ? '¿A quién le devolviste plata?' : '¿A quién le prestaste?';
+      state.formTipo === 'pago' ? '¿A qué amigo le devolviste?' : '¿A qué amigo le prestaste?';
   } else {
     els.lblPersona.textContent =
-      state.formTipo === 'pago' ? '¿Quién te devolvió plata?' : '¿Quién te prestó?';
+      state.formTipo === 'pago' ? '¿Qué amigo te devolvió?' : '¿Qué amigo te prestó?';
   }
 }
 
 function openNewModal({ dir = 'haber', tipo = 'prestamo', persona = '', monto = '', concepto = '' } = {}) {
-  const people = listKnownPeople(state.asientos, state.config.my_name || '');
-  els.datalistPersonas.innerHTML = people
-    .map((p) => `<option value="${escapeHtml(p)}"></option>`)
-    .join('');
+  const friends = state.config.friends || [];
+  const hasFriends = friends.length > 0;
 
-  els.quickPeopleChips.innerHTML = people
-    .slice(0, 6)
-    .map((p) => `<button type="button" class="chip" data-pick="${escapeHtml(p)}">${escapeHtml(p)}</button>`)
-    .join('');
+  els.noFriendsWarning.classList.toggle('hidden', hasFriends);
+  els.formAsiento.classList.toggle('hidden', !hasFriends);
 
-  setFormDirection(dir);
-  setFormTipo(tipo);
-  els.inpPersona.value = persona;
-  els.inpMonto.value = monto;
-  els.inpConcepto.value = concepto;
-  els.inpFecha.value = todayLocalISO();
+  if (hasFriends) {
+    els.inpPersona.innerHTML = friends
+      .map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`)
+      .join('');
+
+    els.quickPeopleChips.innerHTML =
+      friends.length > 1
+        ? friends
+            .slice(0, 6)
+            .map((f) => `<button type="button" class="chip" data-pick="${escapeHtml(f)}">${escapeHtml(f)}</button>`)
+            .join('')
+        : '';
+
+    if (persona) {
+      const match = friends.find((f) => nameKey(f) === nameKey(persona));
+      if (match) els.inpPersona.value = match;
+    }
+
+    setFormDirection(dir);
+    setFormTipo(tipo);
+    els.inpMonto.value = monto;
+    els.inpConcepto.value = concepto;
+    els.inpFecha.value = todayLocalISO();
+  }
 
   els.modalNew.classList.add('open');
-  setTimeout(() => {
-    (persona ? els.inpMonto : els.inpPersona).focus();
-  }, 60);
+  if (hasFriends) {
+    setTimeout(() => els.inpMonto.focus(), 60);
+  }
 }
 
 function closeNewModal() {
@@ -405,6 +575,39 @@ function closeDetailModal() {
   state.selectedAsientoId = null;
 }
 
+// Acciones de amigos
+async function refreshFriendsSilently() {
+  const res = await fetchFriendsFromServer();
+  if (res.ok) {
+    await reloadData();
+  } else if (res.authError) {
+    showToast(res.message);
+  }
+}
+
+async function handleSendFriendRequest(targetName) {
+  const clean = normalizeName(targetName);
+  if (!clean) return;
+  showToast(`Enviando solicitud a ${clean}...`);
+  const res = await sendFriendRequestApi(clean);
+  if (!res.ok) {
+    showToast(res.message);
+    return;
+  }
+  els.inpFriendUsername.value = '';
+  await reloadData();
+  const status = res.data && res.data.status;
+  if (status === 'accepted') {
+    showToast(`¡Ya sos amigo de ${res.data.username}!`);
+  } else if (status === 'already_friends') {
+    showToast(`${res.data.username} ya está en tus amigos.`);
+  } else if (status === 'already_pending') {
+    showToast(`Ya tenías una solicitud pendiente con ${res.data.username}.`);
+  } else {
+    showToast(`Solicitud enviada a ${res.data.username}.`);
+  }
+}
+
 // Eventos
 document.querySelectorAll('.nav-item').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
@@ -414,6 +617,11 @@ els.btnFab.addEventListener('click', () => openNewModal());
 els.btnCloseNew.addEventListener('click', closeNewModal);
 els.modalNew.addEventListener('click', (e) => {
   if (e.target === els.modalNew) closeNewModal();
+});
+
+els.btnGotoFriends.addEventListener('click', () => {
+  closeNewModal();
+  switchView('amigos');
 });
 
 els.btnCloseDetail.addEventListener('click', closeDetailModal);
@@ -445,8 +653,6 @@ els.personList.addEventListener('click', (e) => {
     const person = saldarBtn.dataset.person;
     const neto = Number(saldarBtn.dataset.neto);
     const montoStr = (Math.abs(neto) / 100).toString();
-    // Si neto > 0, esa persona me debe -> me devuelve (DEBE para mí, tipo pago)
-    // Si neto < 0, yo le debo -> le devuelvo (HABER para mí, tipo pago)
     openNewModal({
       dir: neto > 0 ? 'debe' : 'haber',
       tipo: 'pago',
@@ -481,6 +687,72 @@ els.ledgerTbody.addEventListener('click', (e) => {
   if (row) openDetailModal(row.dataset.id);
 });
 
+// Eventos pestaña Amigos
+els.formFriendReq.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await handleSendFriendRequest(els.inpFriendUsername.value);
+});
+
+els.btnRefreshFriends.addEventListener('click', async () => {
+  showToast('Actualizando lista...');
+  const res = await fetchFriendsFromServer();
+  await reloadData();
+  showToast(res.ok ? 'Lista actualizada' : res.message);
+});
+
+els.availableUsersWrap.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-quick-add]');
+  if (btn) await handleSendFriendRequest(btn.dataset.quickAdd);
+});
+
+els.incomingList.addEventListener('click', async (e) => {
+  const acceptBtn = e.target.closest('[data-accept]');
+  const rejectBtn = e.target.closest('[data-reject]');
+  if (!acceptBtn && !rejectBtn) return;
+
+  const requestId = Number((acceptBtn || rejectBtn).dataset.accept || (acceptBtn || rejectBtn).dataset.reject);
+  const action = acceptBtn ? 'accept' : 'reject';
+  const res = await respondFriendRequestApi(requestId, action);
+  if (!res.ok) {
+    showToast(res.message);
+    return;
+  }
+  await reloadData();
+  showToast(action === 'accept' ? `Ahora sos amigo de ${res.data.username}` : 'Solicitud rechazada');
+  if (action === 'accept') {
+    const syncRes = await syncNow({ reason: 'mutation' });
+    if (syncRes && syncRes.ok) await reloadData();
+  }
+});
+
+async function handleFriendsListClick(e) {
+  const viewBtn = e.target.closest('[data-view-friend]');
+  if (viewBtn) {
+    state.filterMode = `person:${viewBtn.dataset.viewFriend}`;
+    switchView('diario');
+    renderFilterOptions(state.config.my_name || '');
+    renderLedger(state.config.my_name || '');
+    return;
+  }
+
+  const rmBtn = e.target.closest('[data-remove-friend]');
+  if (rmBtn) {
+    const name = rmBtn.dataset.removeFriend;
+    if (!window.confirm(`¿Quitar o cancelar solicitud con ${name}?`)) return;
+    const res = await removeFriendApi(name);
+    if (!res.ok) {
+      showToast(res.message);
+      return;
+    }
+    await reloadData();
+    showToast(`Relación con ${name} eliminada`);
+  }
+}
+
+els.friendsList.addEventListener('click', handleFriendsListClick);
+els.outgoingList.addEventListener('click', handleFriendsListClick);
+
+// Guardar asiento (solo con amigos confirmados)
 els.formAsiento.addEventListener('submit', async (e) => {
   e.preventDefault();
   const myName = normalizeName(state.config.my_name);
@@ -489,16 +761,9 @@ els.formAsiento.addEventListener('submit', async (e) => {
   const concepto = normalizeName(els.inpConcepto.value);
   const fecha = els.inpFecha.value || todayLocalISO();
 
-  if (!myName) {
-    showToast('Primero configurá tu nombre en Ajustes.');
-    return;
-  }
-  if (!otherName) {
-    showToast('Ingresá el nombre de la otra persona.');
-    return;
-  }
-  if (nameKey(otherName) === nameKey(myName)) {
-    showToast('No podés cargar un movimiento con vos mismo.');
+  const isFriend = (state.config.friends || []).some((f) => nameKey(f) === nameKey(otherName));
+  if (!isFriend) {
+    showToast('Solo podés cargar movimientos con tus amigos confirmados.');
     return;
   }
   if (montoCentavos <= 0) {
@@ -526,7 +791,6 @@ els.formAsiento.addEventListener('submit', async (e) => {
   await reloadData();
   showToast('Movimiento guardado');
 
-  // Un único intento silencioso de sincronizar
   const res = await syncNow({ reason: 'mutation' });
   if (res && res.ok) {
     await reloadData();
@@ -552,31 +816,23 @@ els.btnAnularAsiento.addEventListener('click', async () => {
 // Ajustes y sincronización manual
 els.formSettings.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const myName = normalizeName(els.cfgName.value);
-  if (!myName) {
-    showToast('Ingresá tu nombre.');
+  const url = cleanServerUrl(els.cfgServer.value);
+  if (!url) {
+    showToast('Ingresá una URL válida.');
     return;
   }
-  const url = cleanServerUrl(els.cfgServer.value);
-  const token = els.cfgToken.value.trim();
-
-  await setConfig('my_name', myName);
   await setConfig('server_url', url);
-  await setConfig('sync_token', token);
   await reloadData();
-  showToast('Ajustes guardados');
+  showToast('URL del servidor guardada');
 
-  if (url) {
-    const res = await syncNow({ reason: 'manual', force: true });
-    if (res && res.ok) await reloadData();
-  }
+  const res = await syncNow({ reason: 'manual', force: true });
+  if (res && res.ok) await reloadData();
 });
 
 els.btnTestServer.addEventListener('click', async () => {
   const url = cleanServerUrl(els.cfgServer.value);
-  const token = els.cfgToken.value.trim();
   showToast('Probando conexión...');
-  const res = await testServerConnection(url, token);
+  const res = await testServerConnection(url);
   showToast(res.message);
 });
 
@@ -584,12 +840,11 @@ async function triggerManualSync() {
   const res = await syncNow({ reason: 'manual', force: true });
   await reloadData();
   if (res && res.ok) {
-    showToast(`Sincronizado (${res.sent} subidos, ${res.received} recibidos)`);
-  } else if (res && res.unconfigured) {
-    showToast('Configurá la URL del servidor en Ajustes.');
-    switchView('ajustes');
+    const extra = res.rejected ? ` (${res.rejected} rechazados)` : '';
+    showToast(`Sincronizado: ${res.sent} subidos, ${res.received} recibidos${extra}`);
   } else if (res && res.authError) {
-    showToast('Clave de grupo inválida.');
+    showToast('Sesión vencida. Volvé a iniciar sesión.');
+    showLoginScreen('Tu sesión venció o fue revocada. Iniciá sesión nuevamente.');
   } else if (res && (res.unreachable || res.offline || res.errorDetail)) {
     showToast(res.errorDetail || 'No se pudo conectar. Queda guardado local.');
   }
@@ -603,10 +858,27 @@ els.btnResyncFull.addEventListener('click', async () => {
   await triggerManualSync();
 });
 
+els.btnLogout.addEventListener('click', async () => {
+  const dirty = await getDirtyAsientos();
+  const msg =
+    dirty.length > 0
+      ? `Tenés ${dirty.length} movimiento(s) pendiente(s) de subir. Si cerrás sesión ahora se borrarán de este dispositivo. ¿Continuar?`
+      : '¿Cerrar sesión en este dispositivo?';
+  if (!window.confirm(msg)) return;
+
+  await logoutFromServer();
+  await clearSessionAndData(true);
+  await reloadData();
+  switchView('saldos');
+  showLoginScreen();
+  showToast('Sesión cerrada');
+});
+
 // Backup / Import JSON
 els.btnExport.addEventListener('click', () => {
   const payload = {
     exported_at: new Date().toISOString(),
+    user: state.config.my_name,
     asientos: state.asientos,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -637,23 +909,50 @@ els.inputImportFile.addEventListener('change', async (e) => {
   }
 });
 
-// Onboarding
-els.formOnboarding.addEventListener('submit', async (e) => {
+// Login
+els.formLogin.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const myName = normalizeName(els.obName.value);
-  if (!myName) return;
-  const url = cleanServerUrl(els.obServer.value);
-  const token = els.obToken ? els.obToken.value.trim() : '';
+  const username = normalizeName(els.loginUser.value);
+  const password = els.loginPass.value;
+  const serverUrl = cleanServerUrl(els.loginServer.value);
 
-  await setConfig('my_name', myName);
-  if (url) await setConfig('server_url', url);
-  if (token) await setConfig('sync_token', token);
-  els.modalOnboarding.classList.remove('open');
-  await reloadData();
+  if (!username || !password) return;
+  els.loginError.textContent = '';
+  els.btnLoginSubmit.disabled = true;
+  els.btnLoginSubmit.textContent = 'Conectando...';
 
-  if (url) {
-    const res = await syncNow({ reason: 'startup', force: true });
-    if (res && res.ok) await reloadData();
+  try {
+    const res = await loginWithServer(serverUrl, username, password);
+    if (!res.ok) {
+      els.loginError.textContent = res.message;
+      return;
+    }
+
+    const d = res.data;
+    // Si cambió de usuario en este dispositivo, limpiar cache local del usuario previo
+    if (state.config.my_name && nameKey(state.config.my_name) !== nameKey(d.user.username)) {
+      await clearSessionAndData(false);
+    }
+
+    await setConfigBulk({
+      server_url: res.serverUrl,
+      auth_token: d.token,
+      my_name: d.user.username,
+      friends: d.friends || [],
+      incoming_requests: d.incoming_requests || [],
+      outgoing_requests: d.outgoing_requests || [],
+      available_users: d.available_users || [],
+    });
+
+    hideLoginScreen();
+    await reloadData();
+    showToast(`Bienvenido, ${d.user.username}`);
+
+    const syncRes = await syncNow({ reason: 'startup', force: true });
+    if (syncRes && syncRes.ok) await reloadData();
+  } finally {
+    els.btnLoginSubmit.disabled = false;
+    els.btnLoginSubmit.textContent = 'Iniciar sesión';
   }
 });
 
@@ -668,24 +967,18 @@ onSyncState((st) => {
 async function init() {
   const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   if (!isNative && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Service worker opcional si corre en contexto no seguro
-    });
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
   await reloadData();
   attachEventSyncListeners(reloadData);
 
-  if (!state.config.my_name) {
-    // Si se abre local en la PC (localhost:8000), usar el origen local; en GitHub Pages sugerir Tailscale Funnel
-    const isLocalHost = !isNative && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
-    els.obServer.value = isLocalHost ? window.location.origin : DEFAULT_SERVER_URL;
-    els.modalOnboarding.classList.add('open');
-    els.obName.focus();
+  if (!state.config.auth_token || !state.config.my_name) {
+    showLoginScreen();
     return;
   }
 
-  // Un único intento al abrir la app
+  hideLoginScreen();
   const res = await syncNow({ reason: 'startup' });
   if (res && res.ok) {
     await reloadData();
