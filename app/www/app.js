@@ -69,7 +69,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   mobileViewTitle: $('mobile-view-title'),
   headerUser: $('header-user'),
-  desktopUserLabel: $('desktop-user-label'),
+  topUserName: $('top-user-name'),
   syncPill: $('btn-sync-pill'),
   syncPillText: $('sync-pill-text'),
   syncDesktopBtn: $('btn-sync-desktop'),
@@ -210,10 +210,7 @@ function switchView(viewName) {
     }
   });
 
-  els.mobileViewTitle.textContent =
-    viewName === 'principal' && state.config.my_name
-      ? `Principal · ${state.config.my_name}`
-      : VIEW_TITLES[viewName];
+  els.mobileViewTitle.textContent = VIEW_TITLES[viewName];
   els.btnFab.classList.toggle('hidden', viewName === 'config' || viewName === 'amigos');
   if (els.pdFootnote) {
     els.pdFootnote.classList.toggle('hidden', viewName !== 'pagos');
@@ -226,11 +223,10 @@ function switchView(viewName) {
 
 function renderAll() {
   const myName = state.config.my_name || '';
-  els.headerUser.textContent = myName ? `Sesión activa` : 'Iniciá sesión';
-  els.desktopUserLabel.textContent = myName || '';
-  els.desktopUserLabel.classList.toggle('hidden', !myName);
-  if (state.activeView === 'principal') {
-    els.mobileViewTitle.textContent = myName ? `Principal · ${myName}` : 'Principal';
+  els.headerUser.textContent = myName || 'Iniciá sesión';
+  if (els.topUserName) {
+    els.topUserName.textContent = myName;
+    els.topUserName.classList.toggle('hidden', !myName);
   }
 
   renderPrincipal(myName);
@@ -1089,7 +1085,7 @@ onSyncState((st) => {
 async function init() {
   const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   if (!isNative && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
   }
 
   await reloadData();

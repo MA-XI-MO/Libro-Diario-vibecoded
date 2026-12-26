@@ -74,13 +74,15 @@ button {
 
 .notebook-stage {
   min-height: 100vh;
-  padding: 0 0 calc(var(--nav-h) + var(--safe-bottom) + 12px);
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 calc(var(--nav-h) + var(--safe-bottom));
 }
 
 .notebook-shell {
   position: relative;
   width: 100%;
-  min-height: calc(100vh - var(--nav-h) - var(--safe-bottom));
+  flex: 1 0 auto;
   background: var(--paper);
   /* Renglones de cuaderno */
   background-image: repeating-linear-gradient(
@@ -637,13 +639,13 @@ button {
 .pd-footnote {
   width: calc(100% - 24px);
   max-width: 1120px;
-  margin: 12px auto 0;
+  margin: auto auto 10px;
   padding: 9px 14px;
   text-align: center;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--ink-soft);
-  background: rgba(251, 248, 239, 0.9);
+  background: rgba(251, 248, 239, 0.92);
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
 }
@@ -1154,7 +1156,8 @@ button {
    ========================================================= */
 @media (min-width: 860px) {
   .notebook-stage {
-    padding: 22px 24px 30px;
+    min-height: 100vh;
+    padding: 22px 24px 18px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1162,11 +1165,16 @@ button {
 
   .notebook-shell {
     max-width: 1120px;
-    min-height: calc(100vh - 58px);
+    flex: 1 0 auto;
+    min-height: calc(100vh - 96px);
     border: 6px solid var(--cover);
     border-radius: 16px;
     box-shadow: 0 22px 50px rgba(30, 39, 46, 0.24), 0 4px 12px rgba(30, 39, 46, 0.1);
     overflow: hidden;
+  }
+
+  .pd-footnote {
+    margin: 14px auto 0;
   }
 
   /* Quitar espiral lateral móvil y activar márgenes rojos exteriores + espiral central */
@@ -1244,6 +1252,18 @@ button {
 
   .top-brand:hover { background: var(--paper-alt); }
   .top-brand.active { color: var(--margin-red); }
+
+  .top-user-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--paper-alt);
+    border: 1px solid var(--border);
+    padding: 4px 11px;
+    border-radius: 999px;
+    margin-right: 4px;
+    white-space: nowrap;
+  }
 
   .top-nav-btn {
     position: relative;
