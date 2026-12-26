@@ -624,30 +624,16 @@ button {
 
 .btn-info-mini:hover { border-color: var(--cover); color: var(--ink); }
 
-.rules-card {
-  background: rgba(244, 239, 224, 0.75);
-  border: 1.5px dashed var(--border);
-  border-radius: var(--radius);
-  padding: 11px 14px;
-  font-size: 0.82rem;
+.pd-footnote {
+  margin-top: 14px;
+  padding: 9px 14px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: var(--ink-soft);
-}
-
-.rules-card strong {
-  display: block;
-  font-size: 0.75rem;
-  letter-spacing: 0.05em;
-  color: var(--ink);
-  margin-bottom: 5px;
-}
-
-.rules-card ul {
-  margin: 0;
-  padding-left: 18px;
-}
-
-.rules-card li {
-  margin-bottom: 2px;
+  background: rgba(244, 239, 224, 0.78);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
 }
 
 /* =========================================================

@@ -1,7 +1,7 @@
 // Service Worker de Libro Diario: abre 100% offline aunque la PC Linux esté apagada o sin red.
 // Nunca cachea llamadas a /api/* ni peticiones a otros orígenes.
 
-const CACHE_NAME = 'libro-diario-v4';
+const CACHE_NAME = 'libro-diario-v5';
 const APP_SHELL = [
   './',
   './index.html',

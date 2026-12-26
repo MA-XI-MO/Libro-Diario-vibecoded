@@ -77,7 +77,6 @@ const els = {
   btnTileSync: $('btn-tile-sync'),
   btnHomeNew: $('btn-home-new'),
   btnPagosNew: $('btn-pagos-new'),
-  heroNeto: $('hero-neto'),
   heroHaber: $('hero-haber'),
   heroDebe: $('hero-debe'),
   saldosCount: $('saldos-count'),
@@ -233,10 +232,6 @@ function renderAll() {
 function renderPrincipal(myName) {
   const summary = computeMySummary(state.asientos, myName);
 
-  els.heroNeto.textContent = formatMoney(summary.balanceNeto, { signed: true });
-  els.heroNeto.className = `balance-amount mono-num ${
-    summary.balanceNeto > 0 ? 'pos' : summary.balanceNeto < 0 ? 'neg' : 'zero'
-  }`;
   els.heroHaber.textContent = `+ ${formatMoney(summary.meDebenNeto)}`;
   els.heroDebe.textContent = `- ${formatMoney(summary.deboNeto)}`;
   els.saldosCount.textContent = String(summary.personas.length);
@@ -333,7 +328,7 @@ function renderPdRows(items, isPago) {
   return items
     .map(({ asiento: a, contraparte }) => {
       const done = Boolean(a.completado);
-      const conceptText = a.concepto || (a.tipo === 'pago' ? 'Devolución' : 'Préstamo');
+      const conceptText = a.concepto || (a.tipo === 'pago' ? 'Pago' : 'Préstamo');
       const amountStr = isPago
         ? `+ ${formatMoney(a.monto_centavos)}`
         : `- ${formatMoney(a.monto_centavos)}`;
@@ -532,11 +527,9 @@ function setFormTipo(tipo) {
 
 function updatePersonaLabel() {
   if (state.formDir === 'haber') {
-    els.lblPersona.textContent =
-      state.formTipo === 'pago' ? '¿A qué amigo le devolviste?' : '¿A qué amigo le prestaste?';
+    els.lblPersona.textContent = '¿A qué amigo le pagaste?';
   } else {
-    els.lblPersona.textContent =
-      state.formTipo === 'pago' ? '¿Qué amigo te devolvió?' : '¿Qué amigo te prestó?';
+    els.lblPersona.textContent = '¿Qué amigo te pagó?';
   }
 }
 
@@ -590,7 +583,7 @@ function openDetailModal(id) {
 
   const rows = [
     ['Fecha', a.fecha],
-    ['Tipo', a.tipo === 'pago' ? 'Devolución' : 'Préstamo / Gasto'],
+    ['Tipo', a.tipo === 'pago' ? 'Pagar' : 'Prestar'],
     ['Acreedor (cobrar)', a.acreedor],
     ['Deudor (debe)', a.deudor],
     ['Monto', formatMoney(a.monto_centavos)],

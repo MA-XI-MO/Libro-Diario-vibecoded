@@ -89,15 +89,13 @@
               </div>
 
               <div class="paper-box balance-hero">
-                <div class="balance-label">Balance neto pendiente</div>
-                <div id="hero-neto" class="balance-amount mono-num zero">$ 0 ARS</div>
                 <div class="balance-split">
                   <div class="split-box haber">
-                    <small>Te deben (Pagos)</small>
+                    <small>Te deben</small>
                     <strong id="hero-haber" class="mono-num text-haber">+ $0 ARS</strong>
                   </div>
                   <div class="split-box debe">
-                    <small>Debés (Deudas)</small>
+                    <small>Deudas</small>
                     <strong id="hero-debe" class="mono-num text-debe">- $0 ARS</strong>
                   </div>
                 </div>
@@ -150,15 +148,6 @@
                 </div>
                 <div id="pagos-list" class="pd-list"></div>
               </div>
-
-              <div class="rules-card">
-                <strong>REGLAS DE FUNCIONAMIENTO</strong>
-                <ul>
-                  <li>Al tocar el nombre del pago o deuda, se marca la casilla.</li>
-                  <li>La casilla lo marca como completo y deja de sumar al saldo.</li>
-                  <li>Lo completado se borra automáticamente después de un día.</li>
-                </ul>
-              </div>
             </div>
 
             <!-- Hoja derecha: DEUDAS (lo que debés / - ARS) -->
@@ -183,6 +172,10 @@
           <div class="mobile-pd-switch" role="tablist" aria-label="Cambiar entre Pagos y Deudas">
             <button class="pd-tab active" data-pd="pagos" type="button">Pagos</button>
             <button class="pd-tab" data-pd="deudas" type="button">Deudas</button>
+          </div>
+
+          <div class="pd-footnote">
+            Las deudas saldadas y pagos realizados se eliminarán luego de 1 día.
           </div>
         </section>
 
@@ -348,7 +341,7 @@
         </div>
 
         <div class="field">
-          <label for="inp-persona" id="lbl-persona">Elegí un amigo</label>
+          <label for="inp-persona" id="lbl-persona">¿A qué amigo le pagaste?</label>
           <select id="inp-persona" required></select>
           <div id="quick-people-chips" class="chips"></div>
         </div>
@@ -359,8 +352,8 @@
         </div>
 
         <div class="segmented" id="tipo-toggle">
-          <button type="button" class="seg-btn active" data-tipo="prestamo">Préstamo / Gasto</button>
-          <button type="button" class="seg-btn" data-tipo="pago">Devolución</button>
+          <button type="button" class="seg-btn active" data-tipo="prestamo">Prestar</button>
+          <button type="button" class="seg-btn" data-tipo="pago">Pagar</button>
         </div>
 
         <div class="field">
