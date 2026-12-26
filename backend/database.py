@@ -6,7 +6,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -110,6 +110,9 @@ def init_db(db_path: Path | None = None) -> None:
                 anulado INTEGER NOT NULL DEFAULT 0 CHECK (anulado IN (0, 1)),
                 anulado_at TEXT,
                 anulado_por TEXT,
+                completado INTEGER NOT NULL DEFAULT 0 CHECK (completado IN (0, 1)),
+                completado_at TEXT,
+                estado_updated_at TEXT,
                 server_seq INTEGER NOT NULL
             );
 
@@ -117,6 +120,14 @@ def init_db(db_path: Path | None = None) -> None:
             CREATE INDEX IF NOT EXISTS idx_asientos_fecha ON asientos(fecha);
             """
         )
+        # Migración segura si la tabla asientos ya existía sin columnas de completado
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(asientos)").fetchall()}
+        if "completado" not in cols:
+            conn.execute("ALTER TABLE asientos ADD COLUMN completado INTEGER NOT NULL DEFAULT 0")
+        if "completado_at" not in cols:
+            conn.execute("ALTER TABLE asientos ADD COLUMN completado_at TEXT")
+        if "estado_updated_at" not in cols:
+            conn.execute("ALTER TABLE asientos ADD COLUMN estado_updated_at TEXT")
         conn.commit()
 
 
@@ -441,6 +452,20 @@ def _current_seq(conn: sqlite3.Connection) -> int:
     return int(row["value"]) if row else 0
 
 
+def _purge_expired_completed(conn: sqlite3.Connection) -> None:
+    """Elimina automáticamente asientos completados hace más de 24 horas."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    conn.execute(
+        """
+        DELETE FROM asientos
+        WHERE completado = 1
+          AND completado_at IS NOT NULL
+          AND completado_at <= ?
+        """,
+        (cutoff,),
+    )
+
+
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -455,6 +480,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "anulado": bool(row["anulado"]),
         "anulado_at": row["anulado_at"],
         "anulado_por": row["anulado_por"],
+        "completado": bool(row["completado"]),
+        "completado_at": row["completado_at"],
+        "estado_updated_at": row["estado_updated_at"],
         "server_seq": row["server_seq"],
     }
 
@@ -491,10 +519,12 @@ def sync_asientos(
     with get_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            _purge_expired_completed(conn)
+
             for item in incoming:
                 asiento_id = item["id"]
                 existing = conn.execute(
-                    "SELECT id, acreedor, deudor, anulado FROM asientos WHERE id = ?",
+                    "SELECT id, acreedor, deudor, anulado, completado, estado_updated_at FROM asientos WHERE id = ?",
                     (asiento_id,),
                 ).fetchone()
 
@@ -526,13 +556,16 @@ def sync_asientos(
                     anulado_int = 1 if item.get("anulado") else 0
                     anulado_at = item.get("anulado_at") or (utc_now_iso() if anulado_int else None)
                     anulado_por = (username_canon or item.get("anulado_por")) if anulado_int else None
+                    completado_int = 1 if item.get("completado") else 0
+                    completado_at = item.get("completado_at") or (utc_now_iso() if completado_int else None)
+                    estado_updated_at = item.get("estado_updated_at") or completado_at or item["creado_at"]
                     conn.execute(
                         """
                         INSERT INTO asientos (
                             id, fecha, acreedor, deudor, monto_centavos, tipo,
                             concepto, creado_por, creado_at, anulado, anulado_at,
-                            anulado_por, server_seq
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            anulado_por, completado, completado_at, estado_updated_at, server_seq
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             asiento_id,
@@ -547,6 +580,9 @@ def sync_asientos(
                             anulado_int,
                             anulado_at,
                             anulado_por,
+                            completado_int,
+                            completado_at,
+                            estado_updated_at,
                             seq,
                         ),
                     )
@@ -560,27 +596,46 @@ def sync_asientos(
                             rechazados.append({"id": asiento_id, "reason": "No participás en este asiento."})
                             continue
 
-                    # Regla monotónica: un asiento activo puede pasar a anulado=1, nunca al revés.
+                    updated = False
+                    new_anulado = existing["anulado"]
+                    new_anulado_at = None
+                    new_anulado_por = None
                     if existing["anulado"] == 0 and item.get("anulado"):
+                        new_anulado = 1
+                        new_anulado_at = item.get("anulado_at") or utc_now_iso()
+                        new_anulado_por = username_canon or item.get("anulado_por") or item.get("creado_por")
+                        updated = True
+
+                    incoming_comp = 1 if item.get("completado") else 0
+                    incoming_upd = item.get("estado_updated_at") or ""
+                    existing_upd = existing["estado_updated_at"] or ""
+                    comp_changed = incoming_comp != existing["completado"] and incoming_upd > existing_upd
+
+                    if updated or comp_changed:
                         seq = _next_seq(conn)
-                        conn.execute(
-                            """
-                            UPDATE asientos
-                            SET anulado = 1,
-                                anulado_at = ?,
-                                anulado_por = ?,
-                                server_seq = ?
-                            WHERE id = ?
-                            """,
-                            (
-                                item.get("anulado_at") or utc_now_iso(),
-                                username_canon or item.get("anulado_por") or item.get("creado_por"),
-                                seq,
-                                asiento_id,
-                            ),
-                        )
+                        if updated:
+                            conn.execute(
+                                """
+                                UPDATE asientos
+                                SET anulado = ?, anulado_at = ?, anulado_por = ?, server_seq = ?
+                                WHERE id = ?
+                                """,
+                                (new_anulado, new_anulado_at, new_anulado_por, seq, asiento_id),
+                            )
+                        if comp_changed:
+                            new_comp_at = (item.get("completado_at") or utc_now_iso()) if incoming_comp else None
+                            conn.execute(
+                                """
+                                UPDATE asientos
+                                SET completado = ?, completado_at = ?, estado_updated_at = ?, server_seq = ?
+                                WHERE id = ?
+                                """,
+                                (incoming_comp, new_comp_at, incoming_upd, seq, asiento_id),
+                            )
 
                 aceptados.append(asiento_id)
+
+            _purge_expired_completed(conn)
 
             if username_canon:
                 rows = conn.execute(
@@ -624,10 +679,13 @@ def list_asientos(
     db_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     with get_connection(db_path) as conn:
+        _purge_expired_completed(conn)
+        conn.commit()
         clauses: list[str] = []
         params: list[Any] = []
         if not include_anulados:
             clauses.append("anulado = 0")
+            clauses.append("completado = 0")
         if username:
             clauses.append("(acreedor = ? COLLATE NOCASE OR deudor = ? COLLATE NOCASE)")
             params.extend([username, username])

@@ -226,6 +226,68 @@ class BackendFullFlowTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(d3["cambios"][0]["anulado"])
 
+    def test_completed_toggle_and_24h_auto_purge(self) -> None:
+        _, tok_max = self._create_and_login("Maximo", "pass1234")
+        _, tok_facu = self._create_and_login("Facu", "pass5678")
+        self._req("POST", "/api/friends/request", {"username": "Facu"}, headers=self._auth(tok_max))
+        _, fstate = self._req("GET", "/api/friends", headers=self._auth(tok_facu))
+        req_id = fstate["incoming_requests"][0]["request_id"]
+        self._req("POST", "/api/friends/respond", {"request_id": req_id, "action": "accept"}, headers=self._auth(tok_facu))
+
+        a_live = {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "fecha": "2026-12-26",
+            "acreedor": "Maximo",
+            "deudor": "Facu",
+            "monto_centavos": 250000,
+            "tipo": "prestamo",
+            "concepto": "Suscripcion mensual",
+            "creado_por": "Maximo",
+            "creado_at": "2026-12-26T01:00:00Z",
+        }
+        a_expired = {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "fecha": "2026-12-20",
+            "acreedor": "Maximo",
+            "deudor": "Facu",
+            "monto_centavos": 180000,
+            "tipo": "prestamo",
+            "concepto": "Viejo completado",
+            "creado_por": "Maximo",
+            "creado_at": "2026-12-20T01:00:00Z",
+            "completado": True,
+            "completado_at": "2020-01-01T00:00:00Z",
+            "estado_updated_at": "2020-01-01T00:00:00Z",
+        }
+        code, r1 = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "pc-maximo", "last_server_seq": 0, "asientos": [a_live, a_expired]},
+            headers=self._auth(tok_max),
+        )
+        self.assertEqual(code, 200)
+        # a_expired fue purgado automáticamente (> 24h)
+        ids = [c["id"] for c in r1["cambios"]]
+        self.assertIn(a_live["id"], ids)
+        self.assertNotIn(a_expired["id"], ids)
+
+        # Marcar a_live como completado ahora -> se propaga a Facu
+        now_iso = "2099-01-01T00:00:00Z"
+        a_done = {**a_live, "completado": True, "completado_at": now_iso, "estado_updated_at": now_iso}
+        code, r2 = self._req(
+            "POST",
+            "/api/sync",
+            {"device_id": "pc-maximo", "last_server_seq": r1["server_seq"], "asientos": [a_done]},
+            headers=self._auth(tok_max),
+        )
+        self.assertEqual(code, 200)
+        self.assertTrue(r2["cambios"][0]["completado"])
+
+        # Resumen excluye completados
+        code, resumen = self._req("GET", "/api/resumen", headers=self._auth(tok_max))
+        self.assertEqual(code, 200)
+        self.assertEqual(resumen, [])
+
     def test_admin_password_change_and_delete_user(self) -> None:
         uid, tok = self._create_and_login("TestUser", "oldpass")
         code, _ = self._req("GET", "/api/health", headers=self._auth(tok))

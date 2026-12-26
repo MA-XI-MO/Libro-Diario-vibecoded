@@ -6,12 +6,13 @@ import {
   getAllConfig,
   getDirtyAsientos,
   importAsientosBulk,
+  purgeExpiredCompletedLocal,
   saveLocalAsiento,
   setConfig,
   setConfigBulk,
+  toggleCompletadoLocal,
 } from './db.js';
 import {
-  buildLedgerView,
   computeMySummary,
   formatMoney,
   formatShortDate,
@@ -19,6 +20,7 @@ import {
   nameKey,
   normalizeName,
   parseMontoToCentavos,
+  splitPagosDeudas,
   todayLocalISO,
 } from './ledger.js';
 import {
@@ -39,6 +41,13 @@ import {
 
 const DEFAULT_SERVER_URL = 'https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net';
 
+const VIEW_TITLES = {
+  principal: 'Principal',
+  pagos: 'Pagos / Deudas',
+  amigos: 'Agregar Amigos',
+  config: 'Configuración',
+};
+
 const state = {
   config: {
     friends: [],
@@ -47,9 +56,10 @@ const state = {
     available_users: [],
   },
   asientos: [],
-  activeView: 'saldos',
+  activeView: 'principal',
+  mobilePdTab: 'pagos', // 'pagos' | 'deudas'
   filterMode: 'mine',
-  showAnulados: false,
+  friendSearch: '',
   formDir: 'haber',
   formTipo: 'prestamo',
   selectedAsientoId: null,
@@ -57,23 +67,31 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const els = {
+  mobileViewTitle: $('mobile-view-title'),
   headerUser: $('header-user'),
+  desktopUserLabel: $('desktop-user-label'),
   syncPill: $('btn-sync-pill'),
   syncPillText: $('sync-pill-text'),
+  syncDesktopBtn: $('btn-sync-desktop'),
+  syncDesktopText: $('sync-desktop-text'),
+  btnTileSync: $('btn-tile-sync'),
+  btnHomeNew: $('btn-home-new'),
+  btnPagosNew: $('btn-pagos-new'),
   heroNeto: $('hero-neto'),
   heroHaber: $('hero-haber'),
   heroDebe: $('hero-debe'),
   saldosCount: $('saldos-count'),
   personList: $('person-list'),
   filterPerson: $('filter-person'),
-  chkAnulados: $('chk-anulados'),
-  ledgerTbody: $('ledger-tbody'),
-  footDebe: $('foot-debe'),
-  footHaber: $('foot-haber'),
-  ledgerSummaryLabel: $('ledger-summary-label'),
-  ledgerSummaryVal: $('ledger-summary-val'),
+  pdSheets: $('pd-sheets'),
+  pagosList: $('pagos-list'),
+  deudasList: $('deudas-list'),
+  totalPagosBadge: $('total-pagos-badge'),
+  totalDeudasBadge: $('total-deudas-badge'),
   navFriendsBadge: $('nav-friends-badge'),
-  cardIncoming: $('card-incoming-requests'),
+  topFriendsBadge: $('top-friends-badge'),
+  tileFriendsBadge: $('tile-friends-badge'),
+  incomingCountPill: $('incoming-count-pill'),
   incomingList: $('incoming-requests-list'),
   cardOutgoing: $('card-outgoing-requests'),
   outgoingList: $('outgoing-requests-list'),
@@ -100,7 +118,6 @@ const els = {
   noFriendsWarning: $('no-friends-warning'),
   btnGotoFriends: $('btn-goto-friends'),
   formAsiento: $('form-asiento'),
-  btnSubmitAsiento: $('btn-submit-asiento'),
   dirToggle: $('dir-toggle'),
   tipoToggle: $('tipo-toggle'),
   lblPersona: $('lbl-persona'),
@@ -112,6 +129,7 @@ const els = {
   modalDetail: $('modal-detail'),
   btnCloseDetail: $('btn-close-detail'),
   detailList: $('detail-list'),
+  btnToggleDetailComplete: $('btn-toggle-detail-complete'),
   btnAnularAsiento: $('btn-anular-asiento'),
   loginScreen: $('login-screen'),
   formLogin: $('form-login'),
@@ -158,6 +176,7 @@ function detectDefaultServerUrl() {
 }
 
 async function reloadData() {
+  await purgeExpiredCompletedLocal();
   const [config, asientos] = await Promise.all([getAllConfig(), getAllAsientos()]);
   state.config = config;
   state.asientos = asientos;
@@ -179,14 +198,20 @@ function hideLoginScreen() {
 }
 
 function switchView(viewName) {
+  if (!VIEW_TITLES[viewName]) return;
   state.activeView = viewName;
+
   document.querySelectorAll('.view').forEach((el) => {
     el.classList.toggle('active', el.id === `view-${viewName}`);
   });
-  document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === viewName);
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    if (btn.classList.contains('nav-item') || btn.classList.contains('top-nav-btn') || btn.classList.contains('top-brand')) {
+      btn.classList.toggle('active', btn.dataset.view === viewName);
+    }
   });
-  els.btnFab.classList.toggle('hidden', viewName === 'ajustes' || viewName === 'amigos');
+
+  els.mobileViewTitle.textContent = VIEW_TITLES[viewName];
+  els.btnFab.classList.toggle('hidden', viewName === 'config' || viewName === 'amigos');
 
   if (viewName === 'amigos' && state.config.auth_token) {
     refreshFriendsSilently();
@@ -196,34 +221,35 @@ function switchView(viewName) {
 function renderAll() {
   const myName = state.config.my_name || '';
   els.headerUser.textContent = myName ? `Cuenta de ${myName}` : 'Iniciá sesión';
+  els.desktopUserLabel.textContent = myName ? `Usuario: ${myName}` : '';
 
-  renderSaldos(myName);
+  renderPrincipal(myName);
   renderFilterOptions(myName);
-  renderLedger(myName);
+  renderPagosDeudas(myName);
   renderFriends();
   renderSettings();
 }
 
-function renderSaldos(myName) {
+function renderPrincipal(myName) {
   const summary = computeMySummary(state.asientos, myName);
 
   els.heroNeto.textContent = formatMoney(summary.balanceNeto, { signed: true });
   els.heroNeto.className = `balance-amount mono-num ${
     summary.balanceNeto > 0 ? 'pos' : summary.balanceNeto < 0 ? 'neg' : 'zero'
   }`;
-  els.heroHaber.textContent = formatMoney(summary.meDebenNeto);
-  els.heroDebe.textContent = formatMoney(summary.deboNeto);
-  els.saldosCount.textContent = `${summary.personas.length} cuenta(s)`;
+  els.heroHaber.textContent = `+ ${formatMoney(summary.meDebenNeto)}`;
+  els.heroDebe.textContent = `- ${formatMoney(summary.deboNeto)}`;
+  els.saldosCount.textContent = String(summary.personas.length);
 
   if (summary.personas.length === 0) {
     const friendsCount = (state.config.friends || []).length;
     const hint =
       friendsCount === 0
-        ? 'Primero agregá a tu amigo en la pestaña <strong>Amigos</strong>.'
-        : 'Tocá el botón <strong>+</strong> para anotar tu primer préstamo o pago.';
+        ? 'Primero agregá a tu amigo en la sección <strong>Amigos</strong>.'
+        : 'Tocá <strong>+ Nuevo movimiento</strong> para anotar un pago o deuda.';
     els.personList.innerHTML = `
-      <div class="card empty-state">
-        <strong>Todavía no hay movimientos</strong>
+      <div class="paper-box empty-state">
+        <strong>Sin saldos pendientes</strong>
         <p>${hint}</p>
       </div>
     `;
@@ -253,7 +279,7 @@ function renderSaldos(myName) {
         <div class="person-card">
           <button class="person-card-main" type="button" data-action="open-person" data-key="${escapeHtml(p.key)}">
             <div class="person-name">${escapeHtml(p.nombre)}</div>
-            <div class="person-meta">${p.movimientos} mov. · H: ${formatMoney(p.haber)} · D: ${formatMoney(p.debe)}</div>
+            <div class="person-meta">${p.movimientos} pend. · Pagos: ${formatMoney(p.haber)} · Deudas: ${formatMoney(p.debe)}</div>
           </button>
           <div class="person-right">
             <span class="saldo-badge mono-num ${badgeClass}">${badgeText}</span>
@@ -279,7 +305,7 @@ function renderFilterOptions(myName) {
 
   const prev = state.filterMode;
   const opts = [
-    `<option value="mine">Todos mis movimientos</option>`,
+    `<option value="mine">Todos mis amigos</option>`,
     ...people.map(
       (name) => `<option value="person:${escapeHtml(nameKey(name))}">Con ${escapeHtml(name)}</option>`
     ),
@@ -294,70 +320,66 @@ function renderFilterOptions(myName) {
   }
 }
 
-function renderLedger(myName) {
-  const ledger = buildLedgerView(state.asientos, myName, state.filterMode, state.showAnulados);
-
-  if (ledger.rows.length === 0) {
-    els.ledgerTbody.innerHTML = `
-      <tr>
-        <td colspan="3" class="empty-state">
-          <strong>Sin asientos en esta vista</strong>
-          <p>Usá el botón <strong>+</strong> para registrar un movimiento con un amigo.</p>
-        </td>
-      </tr>
+function renderPdRows(items, isPago) {
+  if (items.length === 0) {
+    return `
+      <div class="empty-state">
+        <strong>${isPago ? 'Sin pagos registrados' : 'Sin deudas registradas'}</strong>
+        <p>${isPago ? 'Anotá lo que te deben con el botón +.' : 'No tenés deudas pendientes en esta hoja.'}</p>
+      </div>
     `;
-  } else {
-    els.ledgerTbody.innerHTML = ledger.rows
-      .map(({ asiento: a, debe, haber, contraparte }) => {
-        const tags = [];
-        if (a.tipo === 'pago') tags.push('<span class="tag tag-pago">Pago</span>');
-        if (a.dirty) tags.push('<span class="tag tag-dirty">Pendiente</span>');
-        if (a.anulado) tags.push('<span class="tag tag-anulado">Anulado</span>');
-
-        const debeCell =
-          debe > 0
-            ? `<span class="text-debe">${formatMoney(debe)}</span>`
-            : `<span class="text-muted">—</span>`;
-
-        const haberCell =
-          haber > 0
-            ? `<span class="text-haber">${formatMoney(haber)}</span>`
-            : `<span class="text-muted">—</span>`;
-
-        return `
-          <tr data-id="${escapeHtml(a.id)}" class="${a.anulado ? 'anulado' : ''}">
-            <td>
-              <div class="row-top">
-                <span class="row-date">${escapeHtml(formatShortDate(a.fecha))}</span>
-                <span class="row-person">${escapeHtml(contraparte)}</span>
-              </div>
-              ${a.concepto ? `<div class="row-concepto">${escapeHtml(a.concepto)}</div>` : ''}
-              ${tags.length ? `<div class="tags-inline">${tags.join('')}</div>` : ''}
-            </td>
-            <td class="col-num mono-num">${debeCell}</td>
-            <td class="col-num mono-num">${haberCell}</td>
-          </tr>
-        `;
-      })
-      .join('');
   }
 
-  els.footDebe.textContent = formatMoney(ledger.totalDebe);
-  els.footHaber.textContent = formatMoney(ledger.totalHaber);
+  return items
+    .map(({ asiento: a, contraparte }) => {
+      const done = Boolean(a.completado);
+      const conceptText = a.concepto || (a.tipo === 'pago' ? 'Devolución' : 'Préstamo');
+      const amountStr = isPago
+        ? `+ ${formatMoney(a.monto_centavos)}`
+        : `- ${formatMoney(a.monto_centavos)}`;
+      const amountClass = isPago ? 'text-haber' : 'text-debe';
 
-  if (ledger.saldoNeto > 0) {
-    els.ledgerSummaryLabel.textContent = 'Saldo a tu favor';
-    els.ledgerSummaryVal.textContent = formatMoney(ledger.saldoNeto, { signed: true });
-    els.ledgerSummaryVal.className = 'mono-num text-haber';
-  } else if (ledger.saldoNeto < 0) {
-    els.ledgerSummaryLabel.textContent = 'Saldo en contra';
-    els.ledgerSummaryVal.textContent = formatMoney(ledger.saldoNeto, { signed: true });
-    els.ledgerSummaryVal.className = 'mono-num text-debe';
-  } else {
-    els.ledgerSummaryLabel.textContent = 'Saldo neto';
-    els.ledgerSummaryVal.textContent = '$ 0 (A mano)';
-    els.ledgerSummaryVal.className = 'mono-num text-muted';
-  }
+      const statusBadge = done
+        ? '<span class="status-pill done">Completo</span>'
+        : '<span class="status-pill pending">Sin completar</span>';
+      const dirtyBadge = a.dirty ? '<span class="status-pill dirty">Pend. sync</span>' : '';
+
+      return `
+        <div class="pd-row ${done ? 'completed' : ''}" data-toggle-id="${escapeHtml(a.id)}" role="button" tabindex="0">
+          <span class="pd-check" aria-hidden="true">${done ? '✓' : ''}</span>
+          <div class="pd-main">
+            <div class="pd-concepto">${escapeHtml(conceptText)}</div>
+            <div class="pd-sub">
+              <strong>${escapeHtml(contraparte)}</strong>
+              <span>· ${escapeHtml(formatShortDate(a.fecha))}</span>
+              ${dirtyBadge}
+            </div>
+          </div>
+          <div class="pd-right">
+            <span class="pd-amount mono-num ${amountClass}">${amountStr}</span>
+            <div class="pd-badges">
+              ${statusBadge}
+              <button type="button" class="btn-info-mini" data-detail-id="${escapeHtml(a.id)}" title="Ver detalle o anular">i</button>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderPagosDeudas(myName) {
+  const { pagos, deudas, totalPagos, totalDeudas } = splitPagosDeudas(
+    state.asientos,
+    myName,
+    state.filterMode
+  );
+
+  els.totalPagosBadge.textContent = `+ ${formatMoney(totalPagos)}`;
+  els.totalDeudasBadge.textContent = `- ${formatMoney(totalDeudas)}`;
+  els.pagosList.innerHTML = renderPdRows(pagos, true);
+  els.deudasList.innerHTML = renderPdRows(deudas, false);
+  els.pdSheets.dataset.mobileTab = state.mobilePdTab;
 }
 
 function renderFriends() {
@@ -365,40 +387,31 @@ function renderFriends() {
   const incoming = state.config.incoming_requests || [];
   const outgoing = state.config.outgoing_requests || [];
   const available = state.config.available_users || [];
+  const q = state.friendSearch.trim().toLowerCase();
 
-  // Badge en barra inferior
-  if (incoming.length > 0) {
-    els.navFriendsBadge.textContent = String(incoming.length);
-    els.navFriendsBadge.classList.remove('hidden');
-  } else {
-    els.navFriendsBadge.classList.add('hidden');
+  // Badges de notificaciones de solicitudes entrantes
+  const badgeEls = [els.navFriendsBadge, els.topFriendsBadge, els.tileFriendsBadge];
+  for (const b of badgeEls) {
+    if (!b) continue;
+    if (incoming.length > 0) {
+      b.textContent = String(incoming.length);
+      b.classList.remove('hidden');
+    } else {
+      b.classList.add('hidden');
+    }
   }
+  els.incomingCountPill.textContent = String(incoming.length);
 
-  // Solicitudes recibidas
-  els.cardIncoming.classList.toggle('hidden', incoming.length === 0);
-  els.incomingList.innerHTML = incoming
-    .map(
-      (req) => `
-      <div class="friend-row">
-        <div>
-          <strong>${escapeHtml(req.username)}</strong>
-          <div class="text-muted" style="font-size: 0.78rem;">Quiere agregarte como amigo</div>
-        </div>
-        <div class="friend-actions">
-          <button type="button" class="btn-mini-ok" data-accept="${req.request_id}">Aceptar</button>
-          <button type="button" class="btn-mini-danger" data-reject="${req.request_id}">Rechazar</button>
-        </div>
-      </div>
-    `
-    )
-    .join('');
+  // Usuarios disponibles filtrados por la barra de búsqueda
+  const filteredAvailable = q
+    ? available.filter((u) => u.toLowerCase().includes(q))
+    : available;
 
-  // Usuarios disponibles para enviar solicitud con 1 toque
-  if (available.length > 0) {
+  if (filteredAvailable.length > 0) {
     els.availableUsersWrap.innerHTML = `
-      <div class="field-hint" style="margin-bottom: 6px;">Usuarios disponibles en el servidor:</div>
+      <div class="field-hint" style="margin-bottom: 6px;">Usuarios disponibles en el servidor (tocá para enviar solicitud):</div>
       <div class="chips">
-        ${available
+        ${filteredAvailable
           .map(
             (u) =>
               `<button type="button" class="chip" data-quick-add="${escapeHtml(u)}">+ ${escapeHtml(u)}</button>`
@@ -410,19 +423,50 @@ function renderFriends() {
     els.availableUsersWrap.innerHTML = '';
   }
 
-  // Lista de amigos confirmados
+  // Lista de Amigos (Hoja izquierda)
+  const filteredFriends = q
+    ? friends.filter((f) => f.toLowerCase().includes(q))
+    : friends;
+
   els.friendsCount.textContent = String(friends.length);
-  if (friends.length === 0) {
-    els.friendsList.innerHTML = `<div class="text-muted" style="font-size: 0.88rem;">Todavía no tenés amigos confirmados.</div>`;
+  if (filteredFriends.length === 0) {
+    els.friendsList.innerHTML = `<div class="empty-state" style="padding: 16px 8px;"><strong>${
+      friends.length === 0 ? 'Sin amigos todavía' : 'Sin coincidencias'
+    }</strong><p>${
+      friends.length === 0 ? 'Buscá a tu amigo arriba para enviarle una solicitud.' : 'Probá con otro nombre.'
+    }</p></div>`;
   } else {
-    els.friendsList.innerHTML = friends
+    els.friendsList.innerHTML = filteredFriends
       .map(
         (name) => `
         <div class="friend-row">
-          <strong>${escapeHtml(name)}</strong>
+          <button type="button" data-view-friend="${escapeHtml(nameKey(name))}" style="text-align:left; font-weight:800; padding:0;">
+            ${escapeHtml(name)}
+          </button>
           <div class="friend-actions">
-            <button type="button" class="btn-mini" data-view-friend="${escapeHtml(nameKey(name))}">Ver cuenta</button>
-            <button type="button" class="btn-mini-danger" data-remove-friend="${escapeHtml(name)}">Quitar</button>
+            <button type="button" class="btn-mini" data-view-friend="${escapeHtml(nameKey(name))}">Ver pagos</button>
+            <button type="button" class="btn-trash" data-remove-friend="${escapeHtml(name)}" title="Eliminar amigo" aria-label="Eliminar amigo">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            </button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  // Solicitudes recibidas (Hoja derecha)
+  if (incoming.length === 0) {
+    els.incomingList.innerHTML = `<div class="empty-state" style="padding: 16px 8px;"><strong>Sin solicitudes pendientes</strong><p>Cuando alguien te envíe una solicitud aparecerá acá.</p></div>`;
+  } else {
+    els.incomingList.innerHTML = incoming
+      .map(
+        (req) => `
+        <div class="friend-row">
+          <strong>${escapeHtml(req.username)}</strong>
+          <div class="friend-actions">
+            <button type="button" class="btn-accept" data-accept="${req.request_id}">Aceptar ✓</button>
+            <button type="button" class="btn-reject" data-reject="${req.request_id}">Rechazar ✕</button>
           </div>
         </div>
       `
@@ -438,11 +482,9 @@ function renderFriends() {
       <div class="friend-row">
         <div>
           <strong>${escapeHtml(req.username)}</strong>
-          <div class="text-muted" style="font-size: 0.78rem;">Esperando que acepte...</div>
+          <div class="text-muted" style="font-size: 0.77rem;">Esperando respuesta...</div>
         </div>
-        <div class="friend-actions">
-          <button type="button" class="btn-mini-danger" data-remove-friend="${escapeHtml(req.username)}">Cancelar</button>
-        </div>
+        <button type="button" class="btn-reject" data-remove-friend="${escapeHtml(req.username)}">Cancelar</button>
       </div>
     `
     )
@@ -457,7 +499,7 @@ function renderSyncInfoBox() {
     ? `<div class="text-debe" style="margin-top: 6px;"><strong>Último error:</strong> ${escapeHtml(syncSt.lastError)}</div>`
     : '';
   els.syncInfoBox.innerHTML = `
-    <div><strong>Asientos locales:</strong> ${totalCount} (${dirtyCount} pendiente(s) de subir)</div>
+    <div><strong>Movimientos locales:</strong> ${totalCount} (${dirtyCount} pendiente(s) de subir)</div>
     <div><strong>Amigos sincronizados:</strong> ${(state.config.friends || []).length}</div>
     <div><strong>Última sincronización:</strong> ${escapeHtml(formatDateTime(state.config.last_sync_at))}</div>
     <div><strong>Secuencia servidor:</strong> #${state.config.last_server_seq || 0}</div>
@@ -471,7 +513,7 @@ function renderSettings() {
   renderSyncInfoBox();
 }
 
-// Modal: Nuevo asiento (selector cerrado a amigos)
+// Modal: Nuevo movimiento (solo amigos confirmados)
 function setFormDirection(dir) {
   state.formDir = dir;
   els.dirToggle.querySelectorAll('.seg-btn').forEach((b) => {
@@ -540,7 +582,7 @@ function closeNewModal() {
   els.modalNew.classList.remove('open');
 }
 
-// Modal: Detalle y anulación
+// Modal: Detalle
 function openDetailModal(id) {
   const a = state.asientos.find((x) => x.id === id);
   if (!a) return;
@@ -548,24 +590,25 @@ function openDetailModal(id) {
 
   const rows = [
     ['Fecha', a.fecha],
-    ['Tipo', a.tipo === 'pago' ? 'Pago / Devolución' : 'Préstamo / Gasto'],
-    ['Acreedor (puso)', a.acreedor],
+    ['Tipo', a.tipo === 'pago' ? 'Devolución' : 'Préstamo / Gasto'],
+    ['Acreedor (cobrar)', a.acreedor],
     ['Deudor (debe)', a.deudor],
     ['Monto', formatMoney(a.monto_centavos)],
     ['Concepto', a.concepto || '—'],
+    ['Estado', a.completado ? 'Completo (se borra en 24h)' : 'Sin completar'],
     ['Cargado por', a.creado_por],
-    ['Estado sync', a.dirty ? 'Pendiente de subir' : 'Sincronizado'],
+    ['Sincronización', a.dirty ? 'Pendiente de subir' : 'Sincronizado'],
   ];
 
-  if (a.anulado) {
-    rows.push(['Anulado por', a.anulado_por || '—']);
-    rows.push(['Anulado el', formatDateTime(a.anulado_at)]);
+  if (a.completado && a.completado_at) {
+    rows.push(['Completado el', formatDateTime(a.completado_at)]);
   }
 
   els.detailList.innerHTML = rows
     .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`)
     .join('');
 
+  els.btnToggleDetailComplete.textContent = a.completado ? 'Marcar sin completar' : 'Marcar completo';
   els.btnAnularAsiento.classList.toggle('hidden', Boolean(a.anulado));
   els.modalDetail.classList.add('open');
 }
@@ -573,6 +616,20 @@ function openDetailModal(id) {
 function closeDetailModal() {
   els.modalDetail.classList.remove('open');
   state.selectedAsientoId = null;
+}
+
+// Marcar/desmarcar casilla de completo al tocar el nombre del pago o deuda
+async function handleToggleComplete(id) {
+  const updated = await toggleCompletadoLocal(id);
+  if (!updated) return;
+  await reloadData();
+  showToast(
+    updated.completado
+      ? 'Marcado como completo (se borra en 24h)'
+      : 'Marcado como sin completar'
+  );
+  const res = await syncNow({ reason: 'mutation' });
+  if (res && res.ok) await reloadData();
 }
 
 // Acciones de amigos
@@ -595,6 +652,7 @@ async function handleSendFriendRequest(targetName) {
     return;
   }
   els.inpFriendUsername.value = '';
+  state.friendSearch = '';
   await reloadData();
   const status = res.data && res.data.status;
   if (status === 'accepted') {
@@ -608,12 +666,46 @@ async function handleSendFriendRequest(targetName) {
   }
 }
 
-// Eventos
-document.querySelectorAll('.nav-item').forEach((btn) => {
-  btn.addEventListener('click', () => switchView(btn.dataset.view));
+// Navegación global (escritorio + móvil + botones internos con data-view)
+document.addEventListener('click', (e) => {
+  const navBtn = e.target.closest('[data-view]');
+  if (navBtn) {
+    switchView(navBtn.dataset.view);
+  }
 });
 
+// Toggle móvil Pagos | Deudas
+document.querySelectorAll('.pd-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    state.mobilePdTab = tab.dataset.pd;
+    document.querySelectorAll('.pd-tab').forEach((t) => {
+      t.classList.toggle('active', t.dataset.pd === state.mobilePdTab);
+    });
+    els.pdSheets.dataset.mobileTab = state.mobilePdTab;
+  });
+});
+
+// Clic en filas de Pagos o Deudas (regla: tocar el nombre marca la casilla; botón "i" abre detalle)
+function handlePdListClick(e) {
+  const infoBtn = e.target.closest('[data-detail-id]');
+  if (infoBtn) {
+    e.stopPropagation();
+    openDetailModal(infoBtn.dataset.detailId);
+    return;
+  }
+  const row = e.target.closest('[data-toggle-id]');
+  if (row) {
+    handleToggleComplete(row.dataset.toggleId);
+  }
+}
+
+els.pagosList.addEventListener('click', handlePdListClick);
+els.deudasList.addEventListener('click', handlePdListClick);
+
+// Modales y FAB
 els.btnFab.addEventListener('click', () => openNewModal());
+els.btnHomeNew.addEventListener('click', () => openNewModal());
+els.btnPagosNew.addEventListener('click', () => openNewModal());
 els.btnCloseNew.addEventListener('click', closeNewModal);
 els.modalNew.addEventListener('click', (e) => {
   if (e.target === els.modalNew) closeNewModal();
@@ -627,6 +719,13 @@ els.btnGotoFriends.addEventListener('click', () => {
 els.btnCloseDetail.addEventListener('click', closeDetailModal);
 els.modalDetail.addEventListener('click', (e) => {
   if (e.target === els.modalDetail) closeDetailModal();
+});
+
+els.btnToggleDetailComplete.addEventListener('click', async () => {
+  if (!state.selectedAsientoId) return;
+  const id = state.selectedAsientoId;
+  closeDetailModal();
+  await handleToggleComplete(id);
 });
 
 els.dirToggle.addEventListener('click', (e) => {
@@ -647,6 +746,7 @@ els.quickPeopleChips.addEventListener('click', (e) => {
   }
 });
 
+// Saldos en Principal
 els.personList.addEventListener('click', (e) => {
   const saldarBtn = e.target.closest('[data-action="saldar"]');
   if (saldarBtn) {
@@ -666,28 +766,23 @@ els.personList.addEventListener('click', (e) => {
   const openBtn = e.target.closest('[data-action="open-person"]');
   if (openBtn) {
     state.filterMode = `person:${openBtn.dataset.key}`;
-    switchView('diario');
+    switchView('pagos');
     renderFilterOptions(state.config.my_name || '');
-    renderLedger(state.config.my_name || '');
+    renderPagosDeudas(state.config.my_name || '');
   }
 });
 
 els.filterPerson.addEventListener('change', () => {
   state.filterMode = els.filterPerson.value;
-  renderLedger(state.config.my_name || '');
+  renderPagosDeudas(state.config.my_name || '');
 });
 
-els.chkAnulados.addEventListener('change', () => {
-  state.showAnulados = els.chkAnulados.checked;
-  renderLedger(state.config.my_name || '');
+// Eventos Amigos
+els.inpFriendUsername.addEventListener('input', () => {
+  state.friendSearch = els.inpFriendUsername.value;
+  renderFriends();
 });
 
-els.ledgerTbody.addEventListener('click', (e) => {
-  const row = e.target.closest('tr[data-id]');
-  if (row) openDetailModal(row.dataset.id);
-});
-
-// Eventos pestaña Amigos
 els.formFriendReq.addEventListener('submit', async (e) => {
   e.preventDefault();
   await handleSendFriendRequest(els.inpFriendUsername.value);
@@ -729,16 +824,16 @@ async function handleFriendsListClick(e) {
   const viewBtn = e.target.closest('[data-view-friend]');
   if (viewBtn) {
     state.filterMode = `person:${viewBtn.dataset.viewFriend}`;
-    switchView('diario');
+    switchView('pagos');
     renderFilterOptions(state.config.my_name || '');
-    renderLedger(state.config.my_name || '');
+    renderPagosDeudas(state.config.my_name || '');
     return;
   }
 
   const rmBtn = e.target.closest('[data-remove-friend]');
   if (rmBtn) {
     const name = rmBtn.dataset.removeFriend;
-    if (!window.confirm(`¿Quitar o cancelar solicitud con ${name}?`)) return;
+    if (!window.confirm(`¿Eliminar o cancelar relación con ${name}?`)) return;
     const res = await removeFriendApi(name);
     if (!res.ok) {
       showToast(res.message);
@@ -752,7 +847,7 @@ async function handleFriendsListClick(e) {
 els.friendsList.addEventListener('click', handleFriendsListClick);
 els.outgoingList.addEventListener('click', handleFriendsListClick);
 
-// Guardar asiento (solo con amigos confirmados)
+// Guardar nuevo asiento
 els.formAsiento.addEventListener('submit', async (e) => {
   e.preventDefault();
   const myName = normalizeName(state.config.my_name);
@@ -771,6 +866,7 @@ els.formAsiento.addEventListener('submit', async (e) => {
     return;
   }
 
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const asiento = {
     id: generateUUID(),
     fecha,
@@ -780,10 +876,13 @@ els.formAsiento.addEventListener('submit', async (e) => {
     tipo: state.formTipo,
     concepto,
     creado_por: myName,
-    creado_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    creado_at: nowIso,
     anulado: false,
     anulado_at: null,
     anulado_por: null,
+    completado: false,
+    completado_at: null,
+    estado_updated_at: nowIso,
   };
 
   await saveLocalAsiento(asiento);
@@ -792,28 +891,23 @@ els.formAsiento.addEventListener('submit', async (e) => {
   showToast('Movimiento guardado');
 
   const res = await syncNow({ reason: 'mutation' });
-  if (res && res.ok) {
-    await reloadData();
-  }
+  if (res && res.ok) await reloadData();
 });
 
 els.btnAnularAsiento.addEventListener('click', async () => {
   if (!state.selectedAsientoId) return;
-  const ok = window.confirm('¿Anular este asiento? Quedará tachado en el historial y dejará de sumar al saldo.');
-  if (!ok) return;
+  if (!window.confirm('¿Anular este movimiento definitivamente?')) return;
 
   await anularLocalAsiento(state.selectedAsientoId, state.config.my_name || 'Usuario');
   closeDetailModal();
   await reloadData();
-  showToast('Asiento anulado');
+  showToast('Movimiento anulado');
 
   const res = await syncNow({ reason: 'mutation' });
-  if (res && res.ok) {
-    await reloadData();
-  }
+  if (res && res.ok) await reloadData();
 });
 
-// Ajustes y sincronización manual
+// Configuración y Sync
 els.formSettings.addEventListener('submit', async (e) => {
   e.preventDefault();
   const url = cleanServerUrl(els.cfgServer.value);
@@ -851,6 +945,8 @@ async function triggerManualSync() {
 }
 
 els.syncPill.addEventListener('click', triggerManualSync);
+els.syncDesktopBtn.addEventListener('click', triggerManualSync);
+els.btnTileSync.addEventListener('click', triggerManualSync);
 els.btnSyncManual.addEventListener('click', triggerManualSync);
 
 els.btnResyncFull.addEventListener('click', async () => {
@@ -869,12 +965,12 @@ els.btnLogout.addEventListener('click', async () => {
   await logoutFromServer();
   await clearSessionAndData(true);
   await reloadData();
-  switchView('saldos');
+  switchView('principal');
   showLoginScreen();
   showToast('Sesión cerrada');
 });
 
-// Backup / Import JSON
+// Respaldo JSON
 els.btnExport.addEventListener('click', () => {
   const payload = {
     exported_at: new Date().toISOString(),
@@ -901,7 +997,7 @@ els.inputImportFile.addEventListener('change', async (e) => {
     const list = Array.isArray(parsed) ? parsed : parsed.asientos || [];
     const count = await importAsientosBulk(list);
     await reloadData();
-    showToast(`Se importaron ${count} asiento(s)`);
+    showToast(`Se importaron ${count} movimiento(s)`);
   } catch {
     showToast('El archivo JSON no es válido.');
   } finally {
@@ -919,7 +1015,7 @@ els.formLogin.addEventListener('submit', async (e) => {
   if (!username || !password) return;
   els.loginError.textContent = '';
   els.btnLoginSubmit.disabled = true;
-  els.btnLoginSubmit.textContent = 'Conectando...';
+  els.btnLoginSubmit.textContent = 'Abriendo...';
 
   try {
     const res = await loginWithServer(serverUrl, username, password);
@@ -929,7 +1025,6 @@ els.formLogin.addEventListener('submit', async (e) => {
     }
 
     const d = res.data;
-    // Si cambió de usuario en este dispositivo, limpiar cache local del usuario previo
     if (state.config.my_name && nameKey(state.config.my_name) !== nameKey(d.user.username)) {
       await clearSessionAndData(false);
     }
@@ -952,14 +1047,17 @@ els.formLogin.addEventListener('submit', async (e) => {
     if (syncRes && syncRes.ok) await reloadData();
   } finally {
     els.btnLoginSubmit.disabled = false;
-    els.btnLoginSubmit.textContent = 'Iniciar sesión';
+    els.btnLoginSubmit.textContent = 'Abrir cuaderno';
   }
 });
 
-// Suscripción al estado del indicador de sync
+// Estado visual del indicador de sincronización (escritorio + móvil)
 onSyncState((st) => {
   els.syncPill.dataset.status = st.status;
   els.syncPillText.textContent = st.message;
+  els.syncDesktopBtn.dataset.status = st.status;
+  els.syncDesktopText.textContent =
+    st.pendingCount > 0 ? `Sincronizar (${st.pendingCount})` : st.status === 'syncing' ? 'Sincronizando...' : 'Sincronizar';
   renderSyncInfoBox();
 });
 
@@ -980,9 +1078,7 @@ async function init() {
 
   hideLoginScreen();
   const res = await syncNow({ reason: 'startup' });
-  if (res && res.ok) {
-    await reloadData();
-  }
+  if (res && res.ok) await reloadData();
 }
 
 init();

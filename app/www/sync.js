@@ -438,6 +438,9 @@ export async function syncNow({ reason = 'manual', force = false } = {}) {
         anulado: Boolean(a.anulado),
         anulado_at: a.anulado_at || null,
         anulado_por: a.anulado_por || null,
+        completado: Boolean(a.completado),
+        completado_at: a.completado_at || null,
+        estado_updated_at: a.estado_updated_at || null,
       })),
     };
 

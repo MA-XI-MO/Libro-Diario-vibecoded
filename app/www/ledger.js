@@ -36,20 +36,21 @@ export function parseMontoToCentavos(rawValue) {
   return Math.round(num * 100);
 }
 
-export function formatMoney(centavos, { signed = false } = {}) {
+export function formatMoney(centavos, { signed = false, currency = true } = {}) {
   const absVal = Math.abs(centavos) / 100;
   const hasDecimals = Math.abs(centavos) % 100 !== 0;
   const formatted = absVal.toLocaleString('es-AR', {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
   });
+  const suffix = currency ? ' ARS' : '';
   if (signed) {
-    if (centavos > 0) return `+$ ${formatted}`;
-    if (centavos < 0) return `-$ ${formatted}`;
+    if (centavos > 0) return `+ $${formatted}${suffix}`;
+    if (centavos < 0) return `- $${formatted}${suffix}`;
   } else if (centavos < 0) {
-    return `-$ ${formatted}`;
+    return `- $${formatted}${suffix}`;
   }
-  return `$ ${formatted}`;
+  return `$${formatted}${suffix}`;
 }
 
 export function todayLocalISO() {
@@ -113,7 +114,7 @@ export function computeMySummary(asientos, myName) {
   let totalDebe = 0;
 
   for (const a of asientos) {
-    if (a.anulado) continue;
+    if (a.anulado || a.completado) continue;
     const acK = nameKey(a.acreedor);
     const deK = nameKey(a.deudor);
     if (acK !== myK && deK !== myK) continue;
@@ -230,4 +231,58 @@ export function buildLedgerView(asientos, myName, filterMode = 'mine', showAnula
     totalHaber,
     saldoNeto: totalHaber - totalDebe,
   };
+}
+
+/**
+ * Divide los movimientos del usuario en dos hojas:
+ *  - pagos  (acreedor == myName): lo que te deben / a favor (+ ARS)
+ *  - deudas (deudor == myName): lo que vos debés (- ARS)
+ * Excluye anulados y completados expirados (> 24h).
+ */
+export function splitPagosDeudas(asientos, myName, filterMode = 'mine') {
+  const myK = nameKey(myName);
+  const displayNames = buildDisplayNames(asientos, myName);
+  const personTargetKey = filterMode.startsWith('person:') ? filterMode.slice(7) : null;
+  const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+
+  const pagos = [];
+  const deudas = [];
+  let totalPagos = 0;
+  let totalDeudas = 0;
+
+  for (const a of asientos) {
+    if (a.anulado) continue;
+    if (a.completado && a.completado_at) {
+      const ts = Date.parse(a.completado_at);
+      if (!Number.isNaN(ts) && ts <= cutoffMs) continue;
+    }
+
+    const acK = nameKey(a.acreedor);
+    const deK = nameKey(a.deudor);
+    if (acK !== myK && deK !== myK) continue;
+
+    if (personTargetKey) {
+      const matches =
+        (acK === myK && deK === personTargetKey) ||
+        (deK === myK && acK === personTargetKey);
+      if (!matches) continue;
+    }
+
+    if (acK === myK) {
+      const contraparte = displayNames.get(deK) || a.deudor;
+      pagos.push({ asiento: a, contraparte });
+      if (!a.completado) totalPagos += a.monto_centavos;
+    } else {
+      const contraparte = displayNames.get(acK) || a.acreedor;
+      deudas.push({ asiento: a, contraparte });
+      if (!a.completado) totalDeudas += a.monto_centavos;
+    }
+  }
+
+  // Pendientes arriba, completados abajo
+  const sortCompletedLast = (x, y) => Number(Boolean(x.asiento.completado)) - Number(Boolean(y.asiento.completado));
+  pagos.sort(sortCompletedLast);
+  deudas.sort(sortCompletedLast);
+
+  return { pagos, deudas, totalPagos, totalDeudas };
 }

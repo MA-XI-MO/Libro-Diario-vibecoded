@@ -17,6 +17,9 @@ class AsientoIn(BaseModel):
     anulado: bool = False
     anulado_at: str | None = Field(default=None, max_length=40)
     anulado_por: str | None = Field(default=None, max_length=60)
+    completado: bool = False
+    completado_at: str | None = Field(default=None, max_length=40)
+    estado_updated_at: str | None = Field(default=None, max_length=40)
 
     @field_validator("acreedor", "deudor", "creado_por", "concepto")
     @classmethod

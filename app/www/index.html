@@ -3,190 +3,323 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f131a" />
+  <meta name="theme-color" content="#323d46" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Libro Diario · DEBE y HABER</title>
+  <title>Libro Diario · Pagos y Deudas</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="app-header">
-    <div class="header-title">
-      <h1>Libro Diario</h1>
-      <span id="header-user" class="header-subtitle">Cargando...</span>
+  <div class="notebook-stage">
+    <div class="notebook-shell">
+      <!-- BARRA SUPERIOR DE ESCRITORIO (según wireframe: Amigos | Pagos  ---  Sincronizar | Configuración) -->
+      <header class="desktop-topbar">
+        <div class="topbar-group">
+          <button class="top-brand active" data-view="principal" type="button" title="Ir a Principal">
+            <img src="./icon.svg" alt="" width="24" height="24" style="border-radius: 6px;" />
+            <span>Principal</span>
+          </button>
+          <button class="top-nav-btn" data-view="amigos" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Amigos</span>
+            <span id="top-friends-badge" class="top-nav-badge hidden">0</span>
+          </button>
+          <button class="top-nav-btn" data-view="pagos" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            <span>Pagos</span>
+          </button>
+        </div>
+
+        <div class="topbar-group">
+          <button id="btn-sync-desktop" class="sync-pill" data-status="idle" type="button" title="Sincronizar con el servidor Linux">
+            <span class="sync-dot"></span>
+            <span id="sync-desktop-text">Sincronizar</span>
+          </button>
+          <button class="top-nav-btn" data-view="config" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+            <span>Configuración</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CABECERA MÓVIL -->
+      <header class="mobile-header">
+        <div class="mobile-title-wrap">
+          <h1 id="mobile-view-title">Principal</h1>
+          <span id="header-user" class="user-subtitle">Cargando...</span>
+        </div>
+        <button id="btn-sync-pill" class="sync-pill" data-status="idle" type="button" title="Tocar para sincronizar">
+          <span class="sync-dot"></span>
+          <span id="sync-pill-text">Listo</span>
+        </button>
+      </header>
+
+      <main class="notebook-body">
+        <!-- =======================================================
+             1. VISTA PRINCIPAL (HOME)
+             ======================================================= -->
+        <section id="view-principal" class="view active">
+          <!-- Botones rápidos móviles (Amigos | Pagos | Sincronizar) según wireframe -->
+          <div class="mobile-home-tiles">
+            <button class="home-tile" data-view="amigos" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>Amigos</span>
+              <span id="tile-friends-badge" class="tile-badge hidden">0</span>
+            </button>
+            <button class="home-tile" data-view="pagos" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+              <span>Pagos</span>
+            </button>
+            <button id="btn-tile-sync" class="home-tile" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span>Sincronizar</span>
+            </button>
+          </div>
+
+          <div class="two-sheets">
+            <!-- Hoja izquierda: Resumen general -->
+            <div class="sheet-col">
+              <div class="sheet-title-row">
+                <h2 class="sheet-title">Principal</h2>
+                <span id="desktop-user-label" class="text-muted" style="font-size: 0.84rem; font-weight: 700;"></span>
+              </div>
+
+              <div class="paper-box balance-hero">
+                <div class="balance-label">Balance neto pendiente</div>
+                <div id="hero-neto" class="balance-amount mono-num zero">$ 0 ARS</div>
+                <div class="balance-split">
+                  <div class="split-box haber">
+                    <small>Te deben (Pagos)</small>
+                    <strong id="hero-haber" class="mono-num text-haber">+ $0 ARS</strong>
+                  </div>
+                  <div class="split-box debe">
+                    <small>Debés (Deudas)</small>
+                    <strong id="hero-debe" class="mono-num text-debe">- $0 ARS</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div class="paper-box">
+                <div style="font-weight: 800; margin-bottom: 10px;">Acciones rápidas</div>
+                <div class="btn-row">
+                  <button id="btn-home-new" type="button" class="btn btn-primary">+ Nuevo movimiento</button>
+                  <button data-view="pagos" type="button" class="btn btn-secondary">Ver Pagos y Deudas</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Hoja derecha: Saldos por amigo -->
+            <div class="sheet-col">
+              <div class="sheet-title-row">
+                <h2 class="sheet-title">Saldos por amigo</h2>
+                <span id="saldos-count" class="count-pill">0</span>
+              </div>
+              <div id="person-list" class="person-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             2. PAGOS Y DEUDAS (2 Hojas en escritorio, Toggle en móvil)
+             ======================================================= -->
+        <section id="view-pagos" class="view">
+          <div class="ledger-toolbar">
+            <select id="filter-person" aria-label="Filtrar por amigo">
+              <option value="mine">Todos mis amigos</option>
+            </select>
+            <button id="btn-pagos-new" type="button" class="btn btn-primary" style="padding: 8px 13px;">+ Agregar</button>
+          </div>
+
+          <div id="pd-sheets" class="two-sheets pd-sheets" data-mobile-tab="pagos">
+            <!-- Hoja izquierda: PAGOS (lo que te deben / + ARS) -->
+            <div class="sheet-col sheet-pagos">
+              <div class="sheet-title-row">
+                <h2 class="sheet-title text-haber">Pagos</h2>
+                <span id="total-pagos-badge" class="saldo-badge mono-num pos">+ $0 ARS</span>
+              </div>
+
+              <div class="pd-card">
+                <div class="pd-head-row">
+                  <span>Est.</span>
+                  <span>Concepto / Nombre</span>
+                  <span style="text-align:right">Deudor / ARS</span>
+                </div>
+                <div id="pagos-list" class="pd-list"></div>
+              </div>
+
+              <div class="rules-card">
+                <strong>REGLAS DE FUNCIONAMIENTO</strong>
+                <ul>
+                  <li>Al tocar el nombre del pago o deuda, se marca la casilla.</li>
+                  <li>La casilla lo marca como completo y deja de sumar al saldo.</li>
+                  <li>Lo completado se borra automáticamente después de un día.</li>
+                </ul>
+              </div>
+            </div>
+
+            <!-- Hoja derecha: DEUDAS (lo que debés / - ARS) -->
+            <div class="sheet-col sheet-deudas">
+              <div class="sheet-title-row">
+                <h2 class="sheet-title text-debe">Deudas</h2>
+                <span id="total-deudas-badge" class="saldo-badge mono-num neg">- $0 ARS</span>
+              </div>
+
+              <div class="pd-card">
+                <div class="pd-head-row">
+                  <span>Est.</span>
+                  <span>Concepto / Nombre</span>
+                  <span style="text-align:right">Pagador / ARS</span>
+                </div>
+                <div id="deudas-list" class="pd-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Toggle inferior en móvil: Pagos | Deudas -->
+          <div class="mobile-pd-switch" role="tablist" aria-label="Cambiar entre Pagos y Deudas">
+            <button class="pd-tab active" data-pd="pagos" type="button">Pagos</button>
+            <button class="pd-tab" data-pd="deudas" type="button">Deudas</button>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             3. AGREGAR AMIGOS Y SOLICITUDES (2 Hojas en escritorio)
+             ======================================================= -->
+        <section id="view-amigos" class="view">
+          <div class="sheet-title-row" style="margin-bottom: 10px;">
+            <h2 class="sheet-title">Agregar Amigos</h2>
+            <button id="btn-refresh-friends" type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.82rem;">Actualizar</button>
+          </div>
+
+          <form id="form-friend-request" class="search-add-bar">
+            <div class="search-input-wrap">
+              <span class="search-icon">🔍</span>
+              <input id="inp-friend-username" type="text" maxlength="40" placeholder="Buscar o escribir nombre de usuario..." autocomplete="off" required />
+            </div>
+            <button type="submit" class="btn btn-primary">+ Agregar</button>
+          </form>
+
+          <div id="available-users-wrap" style="margin-bottom: 12px;"></div>
+
+          <div class="two-sheets">
+            <!-- Hoja izquierda: Lista de Amigos -->
+            <div class="sheet-col">
+              <div class="paper-box">
+                <div class="sheet-title-row">
+                  <h3 class="sheet-title" style="font-size: 1.05rem;">Lista de Amigos</h3>
+                  <span id="friends-count" class="count-pill">0</span>
+                </div>
+                <div id="friends-list"></div>
+              </div>
+            </div>
+
+            <!-- Hoja derecha: Solicitudes -->
+            <div class="sheet-col">
+              <div class="paper-box">
+                <div class="sheet-title-row">
+                  <h3 class="sheet-title" style="font-size: 1.05rem;">
+                    Solicitudes
+                    <span id="incoming-count-pill" class="count-pill red">0</span>
+                  </h3>
+                </div>
+                <div id="incoming-requests-list"></div>
+              </div>
+
+              <div id="card-outgoing-requests" class="paper-box hidden">
+                <h3 class="sheet-title" style="font-size: 0.96rem; margin-bottom: 8px;">Solicitudes enviadas</h3>
+                <div id="outgoing-requests-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             4. CONFIGURACIÓN (2 Hojas en escritorio)
+             ======================================================= -->
+        <section id="view-config" class="view">
+          <div class="two-sheets">
+            <div class="sheet-col">
+              <div class="paper-box">
+                <h2 class="sheet-title" style="font-size: 1.1rem; margin-bottom: 12px;">Tu cuenta y servidor</h2>
+                <form id="form-settings">
+                  <div class="field">
+                    <label for="cfg-name">Usuario conectado</label>
+                    <input id="cfg-name" type="text" readonly style="opacity: 0.78;" />
+                    <div class="field-hint">Las cuentas se crean desde el panel admin de la PC Linux.</div>
+                  </div>
+                  <div class="field">
+                    <label for="cfg-server">URL del servidor Linux</label>
+                    <input id="cfg-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" required />
+                  </div>
+                  <div class="btn-row">
+                    <button type="submit" class="btn btn-primary">Guardar URL</button>
+                    <button id="btn-test-server" type="button" class="btn btn-secondary">Probar conexión</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="paper-box">
+                <h2 class="sheet-title" style="font-size: 1.02rem; margin-bottom: 10px;">Sesión</h2>
+                <button id="btn-logout" type="button" class="btn btn-danger btn-block">Cerrar sesión</button>
+              </div>
+            </div>
+
+            <div class="sheet-col">
+              <div class="paper-box">
+                <h2 class="sheet-title" style="font-size: 1.1rem; margin-bottom: 10px;">Sincronización</h2>
+                <div id="sync-info-box" class="status-box"></div>
+                <div class="btn-row">
+                  <button id="btn-sync-manual" type="button" class="btn btn-primary">Sincronizar ahora</button>
+                  <button id="btn-resync-full" type="button" class="btn btn-secondary">Re-descargar todo</button>
+                </div>
+                <div class="field-hint" style="margin-top: 8px;">
+                  Sin polling en segundo plano: solo sincroniza al abrir, al hacer un cambio o al tocar el botón.
+                </div>
+              </div>
+
+              <div class="paper-box">
+                <h2 class="sheet-title" style="font-size: 1.02rem; margin-bottom: 10px;">Respaldo JSON</h2>
+                <div class="btn-row">
+                  <button id="btn-export" type="button" class="btn btn-secondary">Exportar JSON</button>
+                  <button id="btn-import" type="button" class="btn btn-secondary">Importar JSON</button>
+                </div>
+                <input id="input-import-file" type="file" accept="application/json" class="hidden" />
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
-    <button id="btn-sync-pill" class="sync-pill" data-status="idle" type="button" title="Tocar para sincronizar ahora">
-      <span class="sync-dot"></span>
-      <span id="sync-pill-text">Listo</span>
-    </button>
-  </header>
+  </div>
 
-  <main class="app-main">
-    <!-- VISTA 1: SALDOS -->
-    <section id="view-saldos" class="view active">
-      <div class="card balance-hero">
-        <div class="balance-label">Balance neto</div>
-        <div id="hero-neto" class="balance-amount mono-num zero">$ 0</div>
-        <div class="balance-split">
-          <div class="split-box haber">
-            <small>Te deben (HABER)</small>
-            <strong id="hero-haber" class="mono-num text-haber">$ 0</strong>
-          </div>
-          <div class="split-box debe">
-            <small>Debés (DEBE)</small>
-            <strong id="hero-debe" class="mono-num text-debe">$ 0</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="section-head">
-        <h2>Cuentas con tus amigos</h2>
-        <span id="saldos-count" class="text-muted" style="font-size: 0.8rem;"></span>
-      </div>
-
-      <div id="person-list" class="person-list"></div>
-    </section>
-
-    <!-- VISTA 2: DEBE / HABER -->
-    <section id="view-diario" class="view">
-      <div class="ledger-controls">
-        <select id="filter-person" aria-label="Filtrar por amigo">
-          <option value="mine">Todos mis movimientos</option>
-        </select>
-        <label class="checkbox-pill">
-          <input id="chk-anulados" type="checkbox" />
-          Ver anulados
-        </label>
-      </div>
-
-      <div class="ledger-table-wrap">
-        <table class="ledger-table">
-          <thead>
-            <tr>
-              <th>Fecha / Detalle</th>
-              <th class="col-num col-debe">DEBE</th>
-              <th class="col-num col-haber">HABER</th>
-            </tr>
-          </thead>
-          <tbody id="ledger-tbody"></tbody>
-          <tfoot id="ledger-tfoot">
-            <tr>
-              <td>Totales</td>
-              <td id="foot-debe" class="col-num mono-num text-debe">$ 0</td>
-              <td id="foot-haber" class="col-num mono-num text-haber">$ 0</td>
-            </tr>
-          </tfoot>
-        </table>
-        <div class="ledger-summary-bar">
-          <span id="ledger-summary-label">Saldo neto</span>
-          <span id="ledger-summary-val" class="mono-num">$ 0</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- VISTA 3: AMIGOS -->
-    <section id="view-amigos" class="view">
-      <div id="card-incoming-requests" class="card hidden">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Solicitudes recibidas</h2>
-        <div id="incoming-requests-list"></div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h2 style="margin: 0; font-size: 1rem;">Agregar amigo</h2>
-          <button id="btn-refresh-friends" type="button" class="btn-mini">Actualizar</button>
-        </div>
-        <form id="form-friend-request" class="inline-add-form">
-          <input id="inp-friend-username" type="text" maxlength="40" placeholder="Nombre de usuario" autocomplete="off" required />
-          <button type="submit" class="btn btn-primary" style="padding: 10px 14px;">Enviar</button>
-        </form>
-        <div id="available-users-wrap" style="margin-top: 12px;"></div>
-      </div>
-
-      <div class="card">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Mis amigos (<span id="friends-count">0</span>)</h2>
-        <div id="friends-list"></div>
-      </div>
-
-      <div id="card-outgoing-requests" class="card hidden">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Solicitudes enviadas</h2>
-        <div id="outgoing-requests-list"></div>
-      </div>
-    </section>
-
-    <!-- VISTA 4: AJUSTES Y SYNC -->
-    <section id="view-ajustes" class="view">
-      <div class="card">
-        <h2 style="margin: 0 0 12px; font-size: 1rem;">Tu cuenta y servidor Linux</h2>
-        <form id="form-settings">
-          <div class="field">
-            <label for="cfg-name">Usuario conectado</label>
-            <input id="cfg-name" type="text" readonly style="opacity: 0.75;" />
-            <div class="field-hint">Los usuarios y contraseñas se administran desde la PC Linux.</div>
-          </div>
-
-          <div class="field">
-            <label for="cfg-server">URL del servidor Linux</label>
-            <input id="cfg-server" type="url" inputmode="url" placeholder="https://maximo-hplaptop15ef2xxx.tailc71d5b.ts.net" required />
-          </div>
-
-          <div class="btn-row">
-            <button type="submit" class="btn btn-primary">Guardar URL</button>
-            <button id="btn-test-server" type="button" class="btn btn-secondary">Probar conexión</button>
-          </div>
-        </form>
-      </div>
-
-      <div class="card">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Sincronización (sin polling)</h2>
-        <div id="sync-info-box" class="status-box"></div>
-        <div class="btn-row">
-          <button id="btn-sync-manual" type="button" class="btn btn-primary">Sincronizar ahora</button>
-          <button id="btn-resync-full" type="button" class="btn btn-secondary">Re-descargar todo</button>
-        </div>
-        <div class="field-hint" style="margin-top: 8px;">
-          La app nunca consulta en segundo plano: solo sincroniza al abrir, al cargar un asiento o cuando tocás el botón.
-        </div>
-      </div>
-
-      <div class="card">
-        <h2 style="margin: 0 0 10px; font-size: 1rem;">Respaldo y sesión</h2>
-        <div class="btn-row" style="margin-bottom: 10px;">
-          <button id="btn-export" type="button" class="btn btn-secondary">Exportar JSON</button>
-          <button id="btn-import" type="button" class="btn btn-secondary">Importar JSON</button>
-        </div>
-        <button id="btn-logout" type="button" class="btn btn-danger btn-block">Cerrar sesión</button>
-        <input id="input-import-file" type="file" accept="application/json" class="hidden" />
-      </div>
-    </section>
-  </main>
-
+  <!-- BOTÓN FLOTANTE + -->
   <button id="btn-fab" class="fab" type="button" aria-label="Nuevo movimiento">+</button>
 
-  <nav class="bottom-nav" aria-label="Navegación principal">
-    <button class="nav-item active" data-view="saldos" type="button">
-      <span class="nav-icon">⚖</span>
-      <span>Saldos</span>
+  <!-- BARRA INFERIOR MÓVIL -->
+  <nav class="bottom-nav" aria-label="Navegación móvil">
+    <button class="nav-item active" data-view="principal" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      <span>Principal</span>
     </button>
-    <button class="nav-item" data-view="diario" type="button">
-      <span class="nav-icon">📒</span>
-      <span>DEBE / HABER</span>
+    <button class="nav-item" data-view="pagos" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      <span>Pagos</span>
     </button>
     <button class="nav-item" data-view="amigos" type="button">
-      <span class="nav-icon">👥</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
       <span>Amigos</span>
       <span id="nav-friends-badge" class="nav-badge hidden">0</span>
     </button>
-    <button class="nav-item" data-view="ajustes" type="button">
-      <span class="nav-icon">⚙</span>
-      <span>Ajustes</span>
+    <button class="nav-item" data-view="config" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+      <span>Config.</span>
     </button>
   </nav>
 
-  <!-- MODAL: NUEVO ASIENTO -->
+  <!-- MODAL: NUEVO MOVIMIENTO -->
   <div id="modal-new" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-new-title">
     <div class="modal-sheet">
       <div class="modal-head">
@@ -204,12 +337,12 @@
       <form id="form-asiento">
         <div class="segmented" id="dir-toggle">
           <button type="button" class="seg-btn active" data-dir="haber">
-            HABER (Me deben)
+            Pago (Me deben)
             <small>Yo presté / pagué</small>
           </button>
           <button type="button" class="seg-btn" data-dir="debe">
-            DEBE (Yo debo)
-            <small>Me prestaron / devolvió</small>
+            Deuda (Yo debo)
+            <small>Me prestaron</small>
           </button>
         </div>
 
@@ -220,18 +353,18 @@
         </div>
 
         <div class="field">
-          <label for="inp-monto">Monto ($)</label>
+          <label for="inp-monto">Monto (ARS)</label>
           <input id="inp-monto" type="text" inputmode="decimal" placeholder="Ej: 2500" required />
         </div>
 
         <div class="segmented" id="tipo-toggle">
           <button type="button" class="seg-btn active" data-tipo="prestamo">Préstamo / Gasto</button>
-          <button type="button" class="seg-btn" data-tipo="pago">Pago / Devolución</button>
+          <button type="button" class="seg-btn" data-tipo="pago">Devolución</button>
         </div>
 
         <div class="field">
-          <label for="inp-concepto">Concepto (opcional)</label>
-          <input id="inp-concepto" type="text" maxlength="200" placeholder="Ej: Asado, nafta, devolución..." />
+          <label for="inp-concepto">Concepto / Nombre</label>
+          <input id="inp-concepto" type="text" maxlength="200" placeholder="Ej: Suscripción mensual, cena..." />
         </div>
 
         <div class="field">
@@ -239,20 +372,23 @@
           <input id="inp-fecha" type="date" required />
         </div>
 
-        <button id="btn-submit-asiento" type="submit" class="btn btn-primary btn-block">Guardar movimiento</button>
+        <button id="btn-submit-asiento" type="submit" class="btn btn-primary btn-block">Guardar en el cuaderno</button>
       </form>
     </div>
   </div>
 
-  <!-- MODAL: DETALLE DE ASIENTO -->
+  <!-- MODAL: DETALLE -->
   <div id="modal-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-detail-title">
     <div class="modal-sheet">
       <div class="modal-head">
-        <h3 id="modal-detail-title">Detalle del asiento</h3>
+        <h3 id="modal-detail-title">Detalle del movimiento</h3>
         <button id="btn-close-detail" class="modal-close" type="button" aria-label="Cerrar">×</button>
       </div>
       <dl id="detail-list" class="detail-list"></dl>
-      <button id="btn-anular-asiento" type="button" class="btn btn-danger btn-block">Anular este asiento</button>
+      <div class="btn-row">
+        <button id="btn-toggle-detail-complete" type="button" class="btn btn-primary">Marcar completo</button>
+        <button id="btn-anular-asiento" type="button" class="btn btn-danger">Anular</button>
+      </div>
     </div>
   </div>
 
@@ -262,7 +398,7 @@
       <div class="login-brand">
         <img src="./icon.svg" alt="Libro Diario" />
         <h2 id="login-title">Libro Diario</h2>
-        <div class="text-muted" style="font-size: 0.86rem;">Iniciá sesión con la cuenta creada por el admin</div>
+        <div class="text-muted" style="font-size: 0.86rem;">Iniciá sesión con tu cuenta</div>
       </div>
 
       <form id="form-login">
@@ -284,7 +420,7 @@
         </details>
 
         <div id="login-error" class="login-error"></div>
-        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-block">Iniciar sesión</button>
+        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-block">Abrir cuaderno</button>
       </form>
     </div>
   </div>

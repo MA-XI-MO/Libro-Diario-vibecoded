@@ -135,13 +135,75 @@ export async function getDirtyAsientos() {
 }
 
 export async function saveLocalAsiento(asiento) {
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const record = {
     ...asiento,
     anulado: Boolean(asiento.anulado),
+    completado: Boolean(asiento.completado),
+    completado_at: asiento.completado_at || null,
+    estado_updated_at: asiento.estado_updated_at || nowIso,
     dirty: 1,
   };
   await runTx(STORE_ASIENTOS, 'readwrite', (store) => store.put(record));
   return record;
+}
+
+export async function toggleCompletadoLocal(id) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ASIENTOS, 'readwrite');
+    const store = tx.objectStore(STORE_ASIENTOS);
+    const getReq = store.get(id);
+
+    getReq.onsuccess = () => {
+      const current = getReq.result;
+      if (!current || current.anulado) {
+        resolve(current || null);
+        return;
+      }
+      const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const nextCompleted = !Boolean(current.completado);
+      const updated = {
+        ...current,
+        completado: nextCompleted,
+        completado_at: nextCompleted ? nowIso : null,
+        estado_updated_at: nowIso,
+        dirty: 1,
+      };
+      store.put(updated);
+      tx.oncomplete = () => resolve(updated);
+    };
+
+    getReq.onerror = () => reject(getReq.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function purgeExpiredCompletedLocal() {
+  const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ASIENTOS, 'readwrite');
+    const store = tx.objectStore(STORE_ASIENTOS);
+    let removed = 0;
+
+    const allReq = store.getAll();
+    allReq.onsuccess = () => {
+      for (const item of allReq.result || []) {
+        if (item.completado && item.completado_at) {
+          const ts = Date.parse(item.completado_at);
+          if (!Number.isNaN(ts) && ts <= cutoffMs) {
+            store.delete(item.id);
+            removed += 1;
+          }
+        }
+      }
+    };
+
+    allReq.onerror = () => reject(allReq.error);
+    tx.oncomplete = () => resolve(removed);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function anularLocalAsiento(id, anuladoPor) {
@@ -227,22 +289,21 @@ export async function applySyncResult({
         const local = existingById.get(remote.id);
         const localAnulado = Boolean(local && local.anulado);
         const remoteAnulado = Boolean(remote.anulado);
+        const localUpd = (local && local.estado_updated_at) || '';
+        const remoteUpd = remote.estado_updated_at || '';
+        const keepLocalComp = Boolean(local && local.dirty && localUpd > remoteUpd);
 
-        if (localAnulado && !remoteAnulado) {
-          store.put({
-            ...remote,
-            anulado: true,
-            anulado_at: local.anulado_at,
-            anulado_por: local.anulado_por,
-            dirty: 1,
-          });
-        } else {
-          store.put({
-            ...remote,
-            anulado: remoteAnulado,
-            dirty: 0,
-          });
-        }
+        const merged = {
+          ...remote,
+          anulado: localAnulado || remoteAnulado,
+          anulado_at: localAnulado && !remoteAnulado ? local.anulado_at : remote.anulado_at,
+          anulado_por: localAnulado && !remoteAnulado ? local.anulado_por : remote.anulado_por,
+          completado: keepLocalComp ? Boolean(local.completado) : Boolean(remote.completado),
+          completado_at: keepLocalComp ? local.completado_at : remote.completado_at || null,
+          estado_updated_at: keepLocalComp ? local.estado_updated_at : remote.estado_updated_at || null,
+          dirty: (localAnulado && !remoteAnulado) || keepLocalComp ? 1 : 0,
+        };
+        store.put(merged);
       }
 
       if (typeof server_seq === 'number') {
