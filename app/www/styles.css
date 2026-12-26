@@ -306,6 +306,16 @@ button {
   gap: 8px;
 }
 
+.user-inline-tag {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink-soft);
+  background: var(--paper-alt);
+  border: 1px solid var(--border);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
 .count-pill {
   display: inline-flex;
   align-items: center;
@@ -625,13 +635,15 @@ button {
 .btn-info-mini:hover { border-color: var(--cover); color: var(--ink); }
 
 .pd-footnote {
-  margin-top: 14px;
+  width: calc(100% - 24px);
+  max-width: 1120px;
+  margin: 12px auto 0;
   padding: 9px 14px;
   text-align: center;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--ink-soft);
-  background: rgba(244, 239, 224, 0.78);
+  background: rgba(251, 248, 239, 0.9);
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
 }
@@ -1142,10 +1154,10 @@ button {
    ========================================================= */
 @media (min-width: 860px) {
   .notebook-stage {
-    padding: 22px 24px 36px;
+    padding: 22px 24px 30px;
     display: flex;
-    justify-content: center;
-    align-items: flex-start;
+    flex-direction: column;
+    align-items: center;
   }
 
   .notebook-shell {

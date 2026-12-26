@@ -84,8 +84,10 @@
             <!-- Hoja izquierda: Resumen general -->
             <div class="sheet-col">
               <div class="sheet-title-row">
-                <h2 class="sheet-title">Principal</h2>
-                <span id="desktop-user-label" class="text-muted" style="font-size: 0.84rem; font-weight: 700;"></span>
+                <h2 class="sheet-title">
+                  <span>Principal</span>
+                  <span id="desktop-user-label" class="user-inline-tag"></span>
+                </h2>
               </div>
 
               <div class="paper-box balance-hero">
@@ -172,10 +174,6 @@
           <div class="mobile-pd-switch" role="tablist" aria-label="Cambiar entre Pagos y Deudas">
             <button class="pd-tab active" data-pd="pagos" type="button">Pagos</button>
             <button class="pd-tab" data-pd="deudas" type="button">Deudas</button>
-          </div>
-
-          <div class="pd-footnote">
-            Las deudas saldadas y pagos realizados se eliminarán luego de 1 día.
           </div>
         </section>
 
@@ -286,6 +284,9 @@
           </div>
         </section>
       </main>
+    </div>
+    <div id="pd-footnote" class="pd-footnote hidden">
+      Las deudas saldadas y pagos realizados se eliminarán luego de 1 día.
     </div>
   </div>
 

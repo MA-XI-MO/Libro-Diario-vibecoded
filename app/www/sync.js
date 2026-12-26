@@ -190,15 +190,16 @@ export async function loginWithServer(serverUrl, username, password) {
   }
 }
 
-export async function logoutFromServer() {
+export async function logoutFromServer(serverUrlOverride = '', tokenOverride = '') {
   const cfg = await getAllConfig();
-  const base = cleanServerUrl(cfg.server_url);
-  if (!base || !cfg.auth_token) return;
+  const base = cleanServerUrl(serverUrlOverride || cfg.server_url);
+  const token = tokenOverride || cfg.auth_token;
+  if (!base || !token) return;
   try {
     await requestJsonWithTimeout(
       `${base}/api/auth/logout`,
-      { method: 'POST', headers: authHeaders(cfg.auth_token) },
-      3000
+      { method: 'POST', headers: authHeaders(token) },
+      2500
     );
   } catch {
     // Si la PC está apagada, igual cerramos sesión localmente

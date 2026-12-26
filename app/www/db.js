@@ -101,9 +101,15 @@ export async function getAllConfig() {
 }
 
 export async function clearSessionAndData(keepServerUrl = true) {
-  const cfg = await getAllConfig();
-  const savedUrl = keepServerUrl ? cfg.server_url || '' : '';
-  const savedDeviceId = cfg.device_id || generateUUID();
+  let savedUrl = '';
+  let savedDeviceId = generateUUID();
+  try {
+    const cfg = await getAllConfig();
+    savedUrl = keepServerUrl ? cfg.server_url || '' : '';
+    savedDeviceId = cfg.device_id || savedDeviceId;
+  } catch {
+    // continuar con limpieza
+  }
 
   const db = await openDB();
   await new Promise((resolve, reject) => {
@@ -118,6 +124,7 @@ export async function clearSessionAndData(keepServerUrl = true) {
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Clear aborted'));
   });
 }
 

@@ -83,6 +83,7 @@ const els = {
   personList: $('person-list'),
   filterPerson: $('filter-person'),
   pdSheets: $('pd-sheets'),
+  pdFootnote: $('pd-footnote'),
   pagosList: $('pagos-list'),
   deudasList: $('deudas-list'),
   totalPagosBadge: $('total-pagos-badge'),
@@ -209,8 +210,14 @@ function switchView(viewName) {
     }
   });
 
-  els.mobileViewTitle.textContent = VIEW_TITLES[viewName];
+  els.mobileViewTitle.textContent =
+    viewName === 'principal' && state.config.my_name
+      ? `Principal · ${state.config.my_name}`
+      : VIEW_TITLES[viewName];
   els.btnFab.classList.toggle('hidden', viewName === 'config' || viewName === 'amigos');
+  if (els.pdFootnote) {
+    els.pdFootnote.classList.toggle('hidden', viewName !== 'pagos');
+  }
 
   if (viewName === 'amigos' && state.config.auth_token) {
     refreshFriendsSilently();
@@ -219,8 +226,12 @@ function switchView(viewName) {
 
 function renderAll() {
   const myName = state.config.my_name || '';
-  els.headerUser.textContent = myName ? `Cuenta de ${myName}` : 'Iniciá sesión';
-  els.desktopUserLabel.textContent = myName ? `Usuario: ${myName}` : '';
+  els.headerUser.textContent = myName ? `Sesión activa` : 'Iniciá sesión';
+  els.desktopUserLabel.textContent = myName || '';
+  els.desktopUserLabel.classList.toggle('hidden', !myName);
+  if (state.activeView === 'principal') {
+    els.mobileViewTitle.textContent = myName ? `Principal · ${myName}` : 'Principal';
+  }
 
   renderPrincipal(myName);
   renderFilterOptions(myName);
@@ -948,16 +959,36 @@ els.btnResyncFull.addEventListener('click', async () => {
 });
 
 els.btnLogout.addEventListener('click', async () => {
-  const dirty = await getDirtyAsientos();
+  const dirty = await getDirtyAsientos().catch(() => []);
   const msg =
     dirty.length > 0
       ? `Tenés ${dirty.length} movimiento(s) pendiente(s) de subir. Si cerrás sesión ahora se borrarán de este dispositivo. ¿Continuar?`
       : '¿Cerrar sesión en este dispositivo?';
   if (!window.confirm(msg)) return;
 
-  await logoutFromServer();
-  await clearSessionAndData(true);
-  await reloadData();
+  const prevUrl = state.config.server_url || '';
+  const prevToken = state.config.auth_token || '';
+
+  // Revocar en servidor sin bloquear el cierre local
+  void logoutFromServer(prevUrl, prevToken);
+
+  try {
+    await clearSessionAndData(true);
+  } catch {
+    // Fallback por si el navegador bloqueó la transacción
+  }
+
+  state.config = {
+    server_url: prevUrl,
+    friends: [],
+    incoming_requests: [],
+    outgoing_requests: [],
+    available_users: [],
+    last_server_seq: 0,
+  };
+  state.asientos = [];
+
+  await reloadData().catch(() => renderAll());
   switchView('principal');
   showLoginScreen();
   showToast('Sesión cerrada');
