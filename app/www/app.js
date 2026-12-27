@@ -239,8 +239,8 @@ function renderAll() {
 function renderPrincipal(myName) {
   const summary = computeMySummary(state.asientos, myName);
 
-  els.heroHaber.textContent = `+ ${formatMoney(summary.meDebenNeto)}`;
-  els.heroDebe.textContent = `- ${formatMoney(summary.deboNeto)}`;
+  els.heroHaber.textContent = `+ ${formatMoney(summary.totalHaber)}`;
+  els.heroDebe.textContent = `- ${formatMoney(summary.totalDebe)}`;
   els.saldosCount.textContent = String(summary.personas.length);
 
   if (summary.personas.length === 0) {
