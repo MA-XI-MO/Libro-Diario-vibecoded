@@ -856,12 +856,6 @@ button {
   color: var(--debe);
 }
 
-.seg-btn.active[data-tipo] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .chips {
   display: flex;
   gap: 6px;

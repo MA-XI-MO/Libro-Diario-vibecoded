@@ -61,7 +61,6 @@ const state = {
   filterMode: 'mine',
   friendSearch: '',
   formDir: 'haber',
-  formTipo: 'prestamo',
   selectedAsientoId: null,
 };
 
@@ -119,7 +118,6 @@ const els = {
   btnGotoFriends: $('btn-goto-friends'),
   formAsiento: $('form-asiento'),
   dirToggle: $('dir-toggle'),
-  tipoToggle: $('tipo-toggle'),
   lblPersona: $('lbl-persona'),
   inpPersona: $('inp-persona'),
   quickPeopleChips: $('quick-people-chips'),
@@ -335,7 +333,7 @@ function renderPdRows(items, isPago) {
   return items
     .map(({ asiento: a, contraparte }) => {
       const done = Boolean(a.completado);
-      const conceptText = a.concepto || (a.tipo === 'pago' ? 'Pago' : 'Préstamo');
+      const conceptText = a.concepto || (isPago ? 'Pago' : 'Deuda');
       const amountStr = isPago
         ? `+ ${formatMoney(a.monto_centavos)}`
         : `- ${formatMoney(a.monto_centavos)}`;
@@ -524,14 +522,6 @@ function setFormDirection(dir) {
   updatePersonaLabel();
 }
 
-function setFormTipo(tipo) {
-  state.formTipo = tipo;
-  els.tipoToggle.querySelectorAll('.seg-btn').forEach((b) => {
-    b.classList.toggle('active', b.dataset.tipo === tipo);
-  });
-  updatePersonaLabel();
-}
-
 function updatePersonaLabel() {
   if (state.formDir === 'haber') {
     els.lblPersona.textContent = '¿A qué amigo le pagaste?';
@@ -540,7 +530,7 @@ function updatePersonaLabel() {
   }
 }
 
-function openNewModal({ dir = 'haber', tipo = 'prestamo', persona = '', monto = '', concepto = '' } = {}) {
+function openNewModal({ dir = 'haber', persona = '', monto = '', concepto = '' } = {}) {
   const friends = state.config.friends || [];
   const hasFriends = friends.length > 0;
 
@@ -566,7 +556,6 @@ function openNewModal({ dir = 'haber', tipo = 'prestamo', persona = '', monto = 
     }
 
     setFormDirection(dir);
-    setFormTipo(tipo);
     els.inpMonto.value = monto;
     els.inpConcepto.value = concepto;
     els.inpFecha.value = todayLocalISO();
@@ -588,9 +577,10 @@ function openDetailModal(id) {
   if (!a) return;
   state.selectedAsientoId = id;
 
+  const isPago = nameKey(a.acreedor) === nameKey(state.config.my_name || '');
   const rows = [
     ['Fecha', a.fecha],
-    ['Tipo', a.tipo === 'pago' ? 'Pagar' : 'Prestar'],
+    ['Tipo', isPago ? 'Pago (Me deben)' : 'Deuda (Yo debo)'],
     ['Acreedor (cobrar)', a.acreedor],
     ['Deudor (debe)', a.deudor],
     ['Monto', formatMoney(a.monto_centavos)],
@@ -733,11 +723,6 @@ els.dirToggle.addEventListener('click', (e) => {
   if (btn) setFormDirection(btn.dataset.dir);
 });
 
-els.tipoToggle.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-tipo]');
-  if (btn) setFormTipo(btn.dataset.tipo);
-});
-
 els.quickPeopleChips.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-pick]');
   if (btn) {
@@ -755,7 +740,6 @@ els.personList.addEventListener('click', (e) => {
     const montoStr = (Math.abs(neto) / 100).toString();
     openNewModal({
       dir: neto > 0 ? 'debe' : 'haber',
-      tipo: 'pago',
       persona: person,
       monto: montoStr,
       concepto: 'Saldar cuenta',
@@ -873,7 +857,7 @@ els.formAsiento.addEventListener('submit', async (e) => {
     acreedor: state.formDir === 'haber' ? myName : otherName,
     deudor: state.formDir === 'haber' ? otherName : myName,
     monto_centavos: montoCentavos,
-    tipo: state.formTipo,
+    tipo: 'prestamo',
     concepto,
     creado_por: myName,
     creado_at: nowIso,
